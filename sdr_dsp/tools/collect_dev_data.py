@@ -81,9 +81,7 @@ import numpy as np
 
 from sdr_dsp.core import (capture_health, fm_pilot_excess_db,
                           frequency_shift, search_gain)
-# The HackRF probe helper lives with the other HackRF adapters in examples/.
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "examples"))
-from hackrf_probe import hackrf_probe_capture
+from _hackrf import hackrf_probe_capture     # tools/_hackrf.py (sibling module)
 
 try:
     from hackrfpy import HackRF, load_iq

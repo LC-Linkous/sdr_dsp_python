@@ -8,6 +8,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 # examples import their sibling modules by bare name (hackrf_probe, ...), as
 # they do when run as scripts; tests that load an example need the same path
 sys.path.insert(0, str(ROOT / "examples"))
+sys.path.insert(0, str(ROOT / "tools"))       # likewise tools/_hackrf.py
 
 import numpy as np
 import pytest

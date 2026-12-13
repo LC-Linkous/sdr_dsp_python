@@ -110,6 +110,6 @@ body:
     id: env
     attributes:
       label: OS / Python / sdr_dsp version
-      placeholder: "e.g. Windows 11, Python 3.12, sdr_dsp 0.2.0 (or commit a1b2c3d)"
+      placeholder: "e.g. Windows 11, Python 3.12, sdr_dsp 0.3.0 (or commit a1b2c3d)"
     validations:
       required: true

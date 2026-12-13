@@ -148,8 +148,11 @@ API consistency pass (same day), before the signatures are published:
   and the logger names to quiet as parameters. `make_prober` returns the
   `probe(settings)` that `search_gain_model` wants. The HackRF version is
   the new `examples/hackrf_probe.py` (`hackrf_probe_capture`,
-  `make_hackrf_prober`, and a runnable health check); the examples and
-  collection tools use it.
+  `make_hackrf_prober`, and a runnable health check), used by the live
+  examples. The collection tools have their own copy of the adapter in
+  `tools/_hackrf.py`, imported as a sibling module, so `tools/` does not
+  depend on `examples/` and nothing sets `sys.path`. A test checks both
+  copies against the installed hackrfpy and against each other.
 
 Release and docs:
 

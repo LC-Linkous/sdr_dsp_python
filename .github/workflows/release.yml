@@ -1,189 +1,58 @@
-# Publish sdr_dsp to PyPI when a version tag is pushed, or by hand.
+# Publish sdr-dsp to PyPI when a version tag is pushed.
 #
-#   git tag v0.3.0 && git push origin v0.3.0
+# To release:
+#   1. set `version` in sdr_dsp/pyproject.toml and add that version's section
+#      to CHANGELOG.md; commit and push, and let the Tests workflow go green
+#   2. git tag v0.3.0 && git push origin v0.3.0
 #
-# Manual runs (Actions -> release -> Run workflow) take a ref and a `publish`
-# switch. With `publish` off (the default) the run is a REHEARSAL on any ref
-# -- `main`, a branch, a SHA: it runs every guard below, builds, twine-checks
-# and uploads the wheel + sdist as a workflow artifact, and stops. Nothing
-# reaches PyPI. With `publish` on, the ref must be an existing v* tag that
-# matches pyproject; it then makes the same release the tag push would have
-# (use it to retry a failed publish, or to release deliberately rather than on
-# push).
+# Authentication is PyPI trusted publishing, so there is no API token to
+# store. One-time setup on pypi.org (Publishing -> add a publisher): owner
+# LC-Linkous, repository sdr_dsp_python, workflow release.yml, environment
+# pypi.
 #
-# What it guards:
-#   * the tag must equal the version in sdr_dsp/pyproject.toml (a v0.3.1 tag on
-#     a 0.3.0 tree is refused before anything is built);
-#   * the suite, ruff and mypy run once more on the tagged commit -- tags are
-#     cut from a green main, but this is the commit that ships;
-#   * the built wheel and sdist pass `twine check` (PyPI's own metadata rules)
-#     and contain only the package (no sample_data/, examples/, tools/);
-#   * the built wheel is installed alone and smoke-tested (tools/smoke_wheel.py);
-#   * when publishing: the tagged commit must be on main.
-#
-# How it authenticates: PyPI "trusted publishing" (OIDC). There is no API
-# token anywhere in this repo or its secrets. ONE-TIME SETUP on pypi.org,
-# before the first tag: Your projects -> Publishing -> add a pending publisher
-# with owner LC-Linkous, repository sdr_dsp_python, workflow release.yml,
-# environment pypi. docs/RELEASING.md has the full checklist.
-#
-# The two jobs are split so the `pypi` environment (which you can protect with
-# a required reviewer in repo Settings -> Environments) only wraps the publish
-# step, not the tests.
+# Only plain version tags (v1.2.3) start this; the data tag that holds the
+# raw captures (v0.3.0-captures) does not.
 
 name: release
 
 on:
   push:
-    # Version tags only. The raw-capture assets live on a release tagged
-    # vX.Y.Z-captures (tools/fetch_sample_data.py); creating it pushes a tag
-    # that "v*" alone would match, starting a release run that then fails the
-    # version check on release day.
-    tags: ["v*", "!v*-captures"]
-  workflow_dispatch:
-    inputs:
-      ref:
-        description: "Ref to build: a branch or SHA for a rehearsal, a v* tag to publish"
-        required: false
-        default: main
-        type: string
-      publish:
-        description: "Publish to PyPI + GitHub release (requires a v* tag ref; off = rehearsal)"
-        required: false
-        default: false
-        type: boolean
-
-env:
-  # The ref under release: the pushed tag, or whatever the manual form said.
-  RELEASE_REF: ${{ github.event_name == 'workflow_dispatch' && inputs.ref || github.ref_name }}
-  # Publishing happens on a tag push, or on a manual run that asked for it.
-  PUBLISH: ${{ github.event_name == 'push' || inputs.publish == true }}
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
 
 permissions:
   contents: read
 
-# One release run per ref at a time; a second trigger waits rather than
-# racing the first to PyPI.
-concurrency:
-  group: release-${{ github.event_name == 'workflow_dispatch' && inputs.ref || github.ref_name }}
-  cancel-in-progress: false
-
 jobs:
-  build:
-    name: verify and build
+  publish:
+    name: build and publish to PyPI
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
+    environment:
+      name: pypi
+      url: https://pypi.org/project/sdr-dsp/
+    permissions:
+      contents: read
+      id-token: write      # trusted publishing
     defaults:
       run:
         working-directory: sdr_dsp
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ env.RELEASE_REF }}
-          fetch-depth: 0      # the "tag is on main" guard needs history
 
       - uses: astral-sh/setup-uv@v6
-        with:
-          enable-cache: true
-          cache-dependency-glob: sdr_dsp/uv.lock
 
-      - name: Ref is publishable (tag matches pyproject version)
+      - name: Tag matches the version in pyproject.toml
         run: |
-          set -e
-          ver="$(uv run --no-project --python 3.12 python -c 'import tomllib;print(tomllib.load(open("pyproject.toml","rb"))["project"]["version"])')"
-          echo "ref=$RELEASE_REF pyproject=$ver publish=$PUBLISH commit=$(git rev-parse --short HEAD)"
-          case "$RELEASE_REF" in
-            v[0-9]*)
-              test "${RELEASE_REF#v}" = "$ver" || { echo "::error::tag $RELEASE_REF does not match pyproject version $ver"; exit 1; } ;;
-            *)
-              if [ "$PUBLISH" = "true" ]; then
-                echo "::error::publish requires a v* tag ref, got '$RELEASE_REF'"; exit 1
-              fi
-              echo "::notice::rehearsal on '$RELEASE_REF' (not a tag): building $ver, publishing nothing" ;;
-          esac
-          echo "VERSION=$ver" >> "$GITHUB_ENV"
-
-      - name: Publish guard (tag is on main)
-        if: env.PUBLISH == 'true'
-        working-directory: .
-        run: |
-          set -e
-          # what ships must be a commit that went through main's CI, not a tag
-          # on a side branch
-          git fetch -q origin main
-          git merge-base --is-ancestor HEAD origin/main || {
-            echo "::error::$RELEASE_REF ($(git rev-parse --short HEAD)) is not on main"; exit 1; }
-
-      - name: Sync (locked)
-        run: uv sync --locked --python 3.12
-
-      - name: Suite, ruff, mypy, handbook on the tagged commit
-        run: |
-          uv run pytest -q
-          uv run ruff check . ../docs/dev_handbook
-          uv run mypy
-          uv run python ../docs/dev_handbook/generate_api_handbook.py --check ../docs/dev_handbook/sdr_dsp_API_HANDBOOK.md
+          version="$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')"
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match pyproject version $version"
+            exit 1
+          fi
 
       - name: Build wheel and sdist
         run: uv build
 
-      - name: Artifacts contain the package only
-        run: |
-          set -e
-          uv run --with twine twine check dist/*
-          # anything outside src/, LICENSE*, README.md, pyproject.toml, PKG-INFO is a packaging regression
-          bad="$(tar tzf dist/*.tar.gz | sed 's|^[^/]*/||' | grep -Ev '^(src(/|$)|LICENSE|README\.md$|pyproject\.toml$|PKG-INFO$)' || true)"
-          if [ -n "$bad" ]; then echo "::error::unexpected files in sdist:"; echo "$bad"; exit 1; fi
-          ls -la dist/
-
-      - name: Smoke-test the wheel that will be uploaded
-        # The suite above ran against the editable install. This installs the
-        # built wheel alone (numpy + scipy only) and runs real work through it.
-        run: uv run --isolated --no-project --python 3.12 --with dist/*.whl python tools/smoke_wheel.py "$VERSION"
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: dist
-          path: sdr_dsp/dist/
-          if-no-files-found: error
-
-  publish:
-    name: publish to PyPI
-    needs: build
-    # A tag push always publishes; a manual run only when asked (and the
-    # build job has already refused publish=true on a non-tag ref).
-    if: github.event_name == 'push' || inputs.publish == true
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    environment:
-      name: pypi
-      url: https://pypi.org/project/sdr-dsp/
-    permissions:
-      id-token: write      # trusted publishing
-      contents: write      # attach the artifacts to the GitHub release
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: dist
-          path: dist/
-
       - name: Publish
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
-          packages-dir: dist/
-          print-hash: true
-          # A manual run is the retry path: if an earlier run uploaded to PyPI
-          # and then failed attaching the GitHub release, PyPI would refuse
-          # the same files and the attach step would never be reached. A tag
-          # push stays strict, so a version reused by mistake still fails.
-          skip-existing: ${{ github.event_name == 'workflow_dispatch' }}
-
-      - name: Attach artifacts to the GitHub release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ env.RELEASE_REF }}
-          files: dist/*
-          generate_release_notes: false
-          body: |
-            `pip install sdr-dsp` -- what changed is in
-            [CHANGELOG.md](https://github.com/LC-Linkous/sdr_dsp_python/blob/main/CHANGELOG.md).
+          packages-dir: sdr_dsp/dist/

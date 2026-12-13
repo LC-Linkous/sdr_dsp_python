@@ -39,14 +39,11 @@ from __future__ import annotations
 
 import argparse
 import sys
-from pathlib import Path
 
 import numpy as np
 
 from sdr_dsp.core import capture_health, fm_pilot_excess_db, search_gain
-# The HackRF probe helper lives with the other HackRF adapters in examples/.
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "examples"))
-from hackrf_probe import hackrf_probe_capture
+from _hackrf import hackrf_probe_capture     # tools/_hackrf.py (sibling module)
 
 SAMPLE_RATE = 2_000_000
 CHANNEL_BW = 200_000          # full channel width for the carrier check

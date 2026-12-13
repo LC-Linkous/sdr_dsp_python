@@ -156,10 +156,7 @@ jobs:
           --check ../docs/dev_handbook/sdr_dsp_API_HANDBOOK.md
 
       - name: Mypy
-        # Blocking. Not the strict gate hackrfpy runs: sdr_dsp DOES ship a
-        # py.typed marker but most signatures are not annotated yet, so this
-        # is mypy's default checks plus check_untyped_defs -- real type errors,
-        # incompatible assignments, wrong argument types. The tree is clean at
-        # that level; a regression fails the build. The path to strict is in
-        # docs/TODO.md.
+        # Blocking. Every function in the package is annotated, and
+        # disallow_untyped_defs / disallow_incomplete_defs in pyproject.toml
+        # keep it that way, so the shipped py.typed marker is honest.
         run: uv run mypy

@@ -147,6 +147,19 @@ def test_hackrf_probe_maps_onto_hackrfpys_capture(tmp_path):
     assert glob.glob(str(tmp_path / "*")) == []
 
 
+def test_tools_copy_behaves_like_the_example(tmp_path):
+    """tools/_hackrf.py and examples/hackrf_probe.py must not drift apart."""
+    import _hackrf
+    import hackrf_probe
+    a, b = HackRFLike(seed=3), HackRFLike(seed=3)
+    x = hackrf_probe.hackrf_probe_capture(a, 2e6, 98.5e6, 500, lna=8, vga=30, tmp_dir=tmp_path)
+    y = _hackrf.hackrf_probe_capture(b, 2e6, 98.5e6, 500, lna=8, vga=30, tmp_dir=tmp_path)
+    np.testing.assert_array_equal(x, y)
+    strip = lambda c: {k: v for k, v in c.items() if k != "out"}   # noqa: E731
+    assert strip(a.calls[0]) == strip(b.calls[0])
+    assert _hackrf.HACKRF_LOGGERS == hackrf_probe.HACKRF_LOGGERS
+
+
 def test_make_hackrf_prober_has_the_search_gain_signature(tmp_path):
     from hackrf_probe import make_hackrf_prober
     h = HackRFLike()
@@ -157,12 +170,16 @@ def test_make_hackrf_prober_has_the_search_gain_signature(tmp_path):
     assert (h.calls[0]["lna"], h.calls[0]["vga"]) == (32, 20)
 
 
-def test_hackrf_adapter_call_binds_to_the_installed_hackrfpy(tmp_path):
+@pytest.mark.parametrize("module", ["hackrf_probe", "_hackrf"])
+def test_hackrf_adapter_call_binds_to_the_installed_hackrfpy(module, tmp_path):
     """The adapter is written against hackrfpy's HackRF.capture; check the
-    call it makes against the real signature, without a board."""
+    call it makes against the real signature, without a board. There are two
+    copies -- examples/hackrf_probe.py and the tools' own tools/_hackrf.py --
+    and both are checked."""
+    import importlib
     import inspect
     hackrfpy = pytest.importorskip("hackrfpy", reason="dev group installs hackrfpy")
-    from hackrf_probe import hackrf_capture_to_file
+    hackrf_capture_to_file = importlib.import_module(module).hackrf_capture_to_file
 
     class Recorder:
         def capture(self, *args, **kwargs):

@@ -242,7 +242,8 @@ they get:
 - `examples/hackrf_probe.py` is the HackRF One version: the three-line
   `capture_to_file` for hackrfpy plus `hackrf_probe_capture` and
   `make_hackrf_prober` with the `lna, vga, amp` signature. Copy it for a new
-  radio.
+  radio. (`tools/_hackrf.py` is the collection tools' own copy of the same
+  adapter.)
 - `tools/preflight_collection.py` builds on all of these.
 
 Porting a *receiver + demod* path to another SDR needs none of this -- write an

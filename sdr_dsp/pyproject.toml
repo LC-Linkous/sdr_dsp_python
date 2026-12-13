@@ -141,6 +141,6 @@ select = ["E", "F", "W", "B"]
 # Teaching examples use compact `a; b` lines and inline lambdas on purpose,
 # to keep a demonstrated idea on one visual line.
 "examples/modulate_demo.py" = ["E702"]
-"tools/preflight_collection.py" = ["E402", "E731"]
+"tools/preflight_collection.py" = ["E731"]
 # One long assertion message; wrapping it would hurt readability.
 "tests/test_examples_smoke.py" = ["E501"]

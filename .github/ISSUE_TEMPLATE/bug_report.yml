@@ -121,7 +121,7 @@ body:
         `python -c "import sdr_dsp; print(sdr_dsp.__version__)"` for an
         installed release; for a checkout, the commit as well
         (`git rev-parse --short HEAD`).
-      placeholder: "e.g. 0.2.0 from PyPI, or local checkout at a1b2c3d"
+      placeholder: "e.g. 0.3.0 from PyPI, or local checkout at a1b2c3d"
     validations:
       required: true
 
