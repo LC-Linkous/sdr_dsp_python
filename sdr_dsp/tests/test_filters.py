@@ -12,7 +12,7 @@ from helpers.signals import tone, noise
 def test_fir_apply_matches_scipy_lfilter_complex():
     # the core claim: our own convolution == scipy's lfilter on the same taps
     fs = 1_000_000
-    taps = filters.design_lowpass(100_000, fs, num_taps=64)
+    taps = filters.design_lowpass(fs, 100_000, num_taps=64)
     x = noise(5000, seed=1)
     ours = filters.fir_apply(x, taps)
     ref = sig.lfilter(taps, [1.0], x)
@@ -22,7 +22,7 @@ def test_fir_apply_matches_scipy_lfilter_complex():
 
 def test_fir_apply_matches_scipy_lfilter_real():
     fs = 1_000_000
-    taps = filters.design_lowpass(50_000, fs, num_taps=48)
+    taps = filters.design_lowpass(fs, 50_000, num_taps=48)
     x = np.real(noise(4000, seed=2)).astype(np.float64)
     ours = filters.fir_apply(x, taps)
     ref = sig.lfilter(taps, [1.0], x)
@@ -32,7 +32,7 @@ def test_fir_apply_matches_scipy_lfilter_real():
 def test_lowpass_attenuates_high_freq():
     # a tone above cutoff should be strongly attenuated; below, preserved
     fs = 1_000_000
-    taps = filters.design_lowpass(100_000, fs, num_taps=128)
+    taps = filters.design_lowpass(fs, 100_000, num_taps=128)
     low = tone(20_000, fs, 8192)       # passband
     high = tone(300_000, fs, 8192)     # stopband
     p_low = np.mean(np.abs(filters.fir_apply(low, taps)) ** 2)
@@ -43,7 +43,7 @@ def test_lowpass_attenuates_high_freq():
 
 def test_bandpass_selects_band():
     fs = 1_000_000
-    taps = filters.design_bandpass(80_000, 120_000, fs, num_taps=128)
+    taps = filters.design_bandpass(fs, 80_000, 120_000, num_taps=128)
     inband = tone(100_000, fs, 8192)
     outband = tone(300_000, fs, 8192)
     p_in = np.mean(np.abs(filters.fir_apply(inband, taps)) ** 2)
@@ -53,14 +53,14 @@ def test_bandpass_selects_band():
 
 def test_highpass_forced_odd_length():
     fs = 1_000_000
-    taps = filters.design_highpass(100_000, fs, num_taps=50)  # even -> bumped
+    taps = filters.design_highpass(fs, 100_000, num_taps=50)  # even -> bumped
     assert len(taps) % 2 == 1
 
 
 def test_design_rejects_bad_cutoff():
     import pytest
     with pytest.raises(ValueError):
-        filters.design_lowpass(600_000, 1_000_000)  # above Nyquist
+        filters.design_lowpass(1_000_000, 600_000)  # above Nyquist
 
 
 def test_fir_apply_rejects_empty_taps():
@@ -74,7 +74,7 @@ def test_lowpass_cutoff_near_minus_3db():
     import numpy as np
     fs = 1_000_000
     cutoff = 100_000
-    taps = filters.design_lowpass(cutoff, fs, num_taps=255)
+    taps = filters.design_lowpass(fs, cutoff, num_taps=255)
     # frequency response via FFT of the taps
     H = np.abs(np.fft.rfft(taps, 4096))
     f = np.fft.rfftfreq(4096, 1.0 / fs)
@@ -90,7 +90,7 @@ def test_fir_apply_taps_longer_than_signal():
     # a long filter on a short signal should not crash, returns signal-length
     import numpy as np
     x = np.ones(20, dtype=np.complex64)
-    taps = filters.design_lowpass(100_000, 1_000_000, num_taps=201)
+    taps = filters.design_lowpass(1_000_000, 100_000, num_taps=201)
     out = filters.fir_apply(x, taps)
     assert len(out) == len(x)
 

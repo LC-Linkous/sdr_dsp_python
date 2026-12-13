@@ -178,7 +178,7 @@ def test_every_module_has_a_docstring():
 def _dtype_cases():
     import numpy as np
     from sdr_dsp.core import design_lowpass
-    taps = design_lowpass(50e3, 1e6, num_taps=31)
+    taps = design_lowpass(1e6, 50e3, num_taps=31)
     fs = 1e6
     S = importlib.import_module("sdr_dsp")
     iq_out = {   # name -> callable; result must be complex64 for complex input
@@ -200,7 +200,7 @@ def _dtype_cases():
     real_out = {  # name -> callable; result must be float64 for any input
         "fm_demod": S.fm_demod,
         "am_demod": S.am_demod,
-        "deemphasis": lambda x: S.deemphasis(x, fs),
+        "deemphasis (real in)": lambda x: S.deemphasis(x.real, fs),
         "agc gain trace": lambda x: S.agc(x)[1],
         "matched_filter": lambda x: S.matched_filter(x, taps.astype(np.complex64)),
         "fir_apply (real in)": lambda x: S.fir_apply(x.real, taps),
@@ -243,3 +243,64 @@ def test_star_import_does_not_shadow_stdlib_io():
     assert stdlib_io.BytesIO                      # untouched
     import sdr_dsp
     assert sdr_dsp.io is not None and sdr_dsp.stream.Pipeline is sdr_dsp.Pipeline
+
+
+# ---------------------------------------------------------------------------
+# argument order: one rule, no exceptions
+# ---------------------------------------------------------------------------
+# The rule (docs/sdr_dsp_REFERENCE.md, "Argument order"):
+#   1. the signal comes first;
+#   2. sample_rate comes straight after it (first, when there is no signal);
+#   3. frequencies (*_hz, center_freq) come after sample_rate.
+# One documented family differs in step 1 only: a function that WRITES A FILE
+# takes the destination path first, then the signal, then sample_rate.
+_SIGNAL_NAMES = {"iq", "signal", "audio", "message", "composite", "bits",
+                 "symbols", "envelope", "block"}
+_LEADERS = {"path", "capture_to_file"}        # may precede the signal / rate
+_FREQ_NAMES = {"center_freq", "freq"}
+
+
+def _every_signature():
+    import importlib
+    import inspect
+    import pkgutil
+
+    import sdr_dsp
+    for m in pkgutil.walk_packages(sdr_dsp.__path__, "sdr_dsp."):
+        mod = importlib.import_module(m.name)
+        for name, obj in vars(mod).items():
+            if name.startswith("_") or getattr(obj, "__module__", None) != mod.__name__:
+                continue
+            if inspect.isfunction(obj):
+                yield f"{m.name}.{name}", obj
+            elif inspect.isclass(obj):
+                yield f"{m.name}.{name}", obj.__init__
+                for mname, meth in vars(obj).items():
+                    if not mname.startswith("_") and inspect.isfunction(meth):
+                        yield f"{m.name}.{name}.{mname}", meth
+
+
+def test_argument_order_is_uniform_across_the_library():
+    import inspect
+    problems = []
+    for qual, fn in _every_signature():
+        try:
+            params = inspect.signature(fn).parameters.values()
+        except (TypeError, ValueError):
+            continue
+        pos = [p.name for p in params
+               if p.name != "self" and p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)]
+        body = [n for n in pos if n not in _LEADERS]
+        if "sample_rate" not in body:
+            continue
+        i = body.index("sample_rate")
+        before = body[:i]
+        freqs = [n for n in before if n.endswith("_hz") or n in _FREQ_NAMES]
+        if freqs:
+            problems.append(f"{qual}: {freqs} before sample_rate")
+        others = [n for n in before if n not in _SIGNAL_NAMES and n not in freqs]
+        if before and before[0] in _SIGNAL_NAMES and others:
+            problems.append(f"{qual}: {others} between the signal and sample_rate")
+        if any(n in _SIGNAL_NAMES for n in body[i + 1:]):
+            problems.append(f"{qual}: signal after sample_rate")
+    assert not problems, "argument-order rule broken:\n  " + "\n  ".join(problems)

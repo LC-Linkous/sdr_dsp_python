@@ -36,6 +36,8 @@ from dataclasses import dataclass, field, asdict
 from datetime import datetime, timezone
 from typing import Any
 
+import numpy as np
+
 from .measure import power_dbfs
 
 # default: warn when applying a calibration more than this far from where it was
@@ -121,14 +123,18 @@ class Calibration:
     # -- persistence --------------------------------------------------------
     def save(self, path: str | os.PathLike[str]) -> str:
         """Write the calibration to a human-readable JSON file."""
-        with open(path, "w") as f:
-            json.dump(asdict(self), f, indent=2)
+        # serialize first: a value json cannot write (a numpy scalar in
+        # `conditions`, say) must raise before the file is opened, not leave
+        # a truncated calibration behind
+        text = json.dumps(asdict(self), indent=2)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
         return str(path)
 
     @classmethod
     def load(cls, path: str | os.PathLike[str]) -> Calibration:
         """Load a calibration saved by `save`."""
-        with open(path, "r") as f:
+        with open(path, "r", encoding="utf-8") as f:
             d = json.load(f)
         # tolerate older/partial files: only pass known fields
         known = {"offset_db", "frequency_hz", "conditions", "notes",
@@ -170,9 +176,15 @@ def compute_cal_offset(
         dbm = cal.power_dbm(capture, at_frequency_hz=433.92e6)
 
     Returns a Calibration. The measurement should be on a steady reference tone;
-    a noisy or fluctuating source gives a noisy offset.
+    a noisy or fluctuating source gives a noisy offset. Raises ValueError if
+    the reference capture is empty or all zeros: there is no power to compare
+    against, and the "offset" would be infinite or meaningless.
     """
-    measured_dbfs = power_dbfs(iq)
+    ref = np.asarray(iq)
+    if ref.size == 0 or not np.any(ref):
+        raise ValueError("the reference capture is empty or all zeros; a "
+                         "calibration needs a measured signal of known power")
+    measured_dbfs = power_dbfs(ref)
     offset = float(known_dbm) - measured_dbfs
     return Calibration(
         offset_db=offset,

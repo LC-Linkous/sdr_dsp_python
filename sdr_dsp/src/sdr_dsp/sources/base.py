@@ -62,7 +62,10 @@ class ArraySource:
             yield self.iq[start:start + self.block_size]
 
     def read(self, n_samples: int) -> np.ndarray:
-        """Return the whole array (or the first n_samples)."""
+        """Return the first n_samples of the array (all of it if it is shorter)."""
+        if int(n_samples) < 0:
+            # a negative slice bound would mean "all but the last n"
+            raise ValueError(f"n_samples must be >= 0, got {n_samples!r}")
         return self.iq[:int(n_samples)]
 
     def __repr__(self) -> str:

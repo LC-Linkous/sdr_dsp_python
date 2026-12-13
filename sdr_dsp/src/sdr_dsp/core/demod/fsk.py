@@ -8,6 +8,7 @@ import numpy as np
 
 from .phase import instantaneous_frequency
 from .._validate import positive_int
+from .. import _validate as _v
 
 
 def fsk_demod(
@@ -47,6 +48,7 @@ def fsk_demod(
     or estimate_symbol_rate / slice_to_symbols) to get symbols. Covers
     GFSK/MSK well enough for typical ISM-band sensors and pagers.
     """
+    _v.positive("sample_rate", sample_rate)
     inst = instantaneous_frequency(iq, sample_rate=sample_rate)
     # clamp: np.convolve(mode="same") returns max(M, N) samples, so a window
     # longer than the signal would LENGTHEN the output
@@ -98,6 +100,7 @@ def fsk_demod_nlevel(
 
     Returns per-sample symbol indices 0..n_levels-1.
     """
+    _v.positive("sample_rate", sample_rate)
     inst = instantaneous_frequency(iq, sample_rate=sample_rate)
     if len(inst) == 0:
         return np.zeros(0, dtype=np.uint8)

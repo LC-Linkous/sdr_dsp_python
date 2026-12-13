@@ -12,6 +12,7 @@ from __future__ import annotations
 from typing import Any
 
 import numpy as np
+from . import _validate as _v
 
 
 def get_window(window: str | np.ndarray | None, n: int) -> np.ndarray:
@@ -26,7 +27,12 @@ def get_window(window: str | np.ndarray | None, n: int) -> np.ndarray:
     """
     if window is None:
         return np.ones(n)
+    if not isinstance(window, (str, np.ndarray)):
+        window = np.asarray(window, dtype=np.float64)   # a list of weights
     if isinstance(window, np.ndarray):
+        if window.ndim != 1 or len(window) != n:
+            raise ValueError(f"window array must have length {n} (the frame "
+                             f"length), got shape {window.shape}")
         return window
     table = {
         "hann": np.hanning,
@@ -79,12 +85,11 @@ def psd(
     flat -200 dB floor here, which made every downstream measurement --
     occupied_bandwidth, snr_db -- confidently wrong on short inputs.)
     """
+    _v.positive("sample_rate", sample_rate)
     if scaling not in ("density", "dbfs"):
         raise ValueError(f"scaling must be 'density' or 'dbfs', got {scaling!r}")
     iq = np.asarray(iq)
-    nfft = int(nfft)
-    if nfft < 1:
-        raise ValueError(f"nfft must be >= 1, got {nfft}")
+    nfft = _v.positive_int("nfft", nfft)
     if len(iq) < nfft:
         raise ValueError(
             f"psd needs at least one full frame: len(iq)={len(iq)} < nfft={nfft}. "
@@ -125,8 +130,13 @@ def spectrogram(
     Returns (freqs_hz, times_s, sxx_db) where sxx_db has shape
     (n_frames, nfft): one spectrum row per hop.
     """
+    _v.positive("sample_rate", sample_rate)
     iq = np.asarray(iq)
-    nfft = int(nfft)
+    nfft = _v.positive_int("nfft", nfft)
+    if not 0.0 <= overlap < 1.0:
+        # overlap=1 would mean a hop of zero samples (it used to be clamped
+        # to a hop of 1: one spectrum row per input sample)
+        raise ValueError(f"overlap must be in [0, 1), got {overlap!r}")
     win = _get_window(window, nfft).astype(np.float64)
     win_power = np.sum(win ** 2)
     hop = max(1, int(nfft * (1.0 - overlap)))

@@ -51,9 +51,9 @@ def ook_modulate(
 
 def fsk_modulate(
     bits: Any,
+    sample_rate: float,
     samples_per_symbol: int,
     deviation_hz: float,
-    sample_rate: float,
     pad_symbols: int = 0,
 ) -> np.ndarray:
     """Binary FSK: bit selects one of two frequencies. Inverse of fsk_demod.
@@ -64,9 +64,9 @@ def fsk_modulate(
     instantaneous frequency's sign.
 
     bits:               sequence of 0/1.
+    sample_rate:        sample rate in Hz.
     samples_per_symbol: samples per bit.
     deviation_hz:       frequency shift magnitude (match the demod's threshold).
-    sample_rate:        sample rate in Hz.
     pad_symbols:        symbols of silence appended to EACH end of the burst
                         (default 0: exact legacy output). The first/last
                         symbols of an unpadded burst sit flush against the

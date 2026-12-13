@@ -231,17 +231,28 @@ they get:
   wrapper (`probe(lna, vga, amp)`) kept for existing callers; it builds the
   HackRF model and delegates. `examples/gain_search_demo.py` runs the same
   engine against a mock HackRF and a mock RTL-SDR.
-- `sources/probe.py` still expects a handle `h` with hackrfpy's `capture(...)`
-  signature and routes captures through a file to dodge the Windows pipe
-  corruption (see the module docstring). This is the HackRF-shaped piece.
-- `tools/preflight_collection.py` builds on both.
+- `sources/probe.py` takes measurement captures through a temporary file
+  instead of a pipe (the module docstring has the reason: a stalled pipe
+  reader drops samples and corrupts phase). It is device-agnostic: you hand
+  it one callable,
+  `capture_to_file(path, sample_rate, center_freq, num_samples, **settings)`,
+  and it passes your radio's gain settings through under their own names.
+  `make_prober(...)` turns that into the `probe(settings)` the gain search
+  wants.
+- `examples/hackrf_probe.py` is the HackRF One version: the three-line
+  `capture_to_file` for hackrfpy plus `hackrf_probe_capture` and
+  `make_hackrf_prober` with the `lna, vga, amp` signature. Copy it for a new
+  radio.
+- `tools/preflight_collection.py` builds on all of these.
 
 Porting a *receiver + demod* path to another SDR needs none of this -- write an
 `IQSource` and you are done. Porting *auto-gain search* needs (a) a `GainModel`
 for the radio (a few lines of data) and (b) a `probe(settings)` callable that
 sets those stages on the device and returns a short capture -- that callable is
 the device-specific part, and it lives in your adapter, not in the library.
-Write your own probe rather than reusing `sources/probe.py`.
+If your radio's tool can capture to a file, write its `capture_to_file` and let
+`sources.probe.make_prober` build the probe (see `examples/hackrf_probe.py`);
+otherwise any callable returning normalized complex64 will do.
 
 ## Porting checklist
 
@@ -256,8 +267,11 @@ Write your own probe rather than reusing `sources/probe.py`.
 - [ ] Leave `core/` untouched. If you found yourself editing it, the seam moved
       to the wrong place.
 - [ ] Only if you need auto-gain: write a `GainModel` for the radio and a
-      `probe(settings)` callable, and call `search_gain_model`. Otherwise set
-      gains manually in the adapter.
+      `probe(settings)` callable (`sources.probe.make_prober` builds one from
+      a `capture_to_file`), and call `search_gain_model`. Otherwise set gains
+      manually in the adapter.
+- [ ] Follow the library's argument order in the adapter's constructor:
+      `(sample_rate, center_freq, ...)`.
 
 ## Porting record
 
@@ -266,7 +280,7 @@ One row per radio, updated as each is added. "Modularity guard" = the file-first
 
 | SDR | Vendor lib | Native fmt | RX | TX | Adapter file | Modularity guard | Live verified | Notes |
 |-----|-----------|-----------|----|----|--------------|------------------|---------------|-------|
-| HackRF One | hackrfpy | ci8 | ✅ | ⚠️ guarded | `examples/hackrf_capture.py`, `hackrf_sink.py` | ✅ | ✅ (RX; FM by ear) | reference adapter; TX device call left for bench |
+| HackRF One | hackrfpy | ci8 | ✅ | ⚠️ guarded | `examples/hackrf_capture.py`, `hackrf_sink.py`, `hackrf_probe.py` | ✅ | ✅ (RX; FM by ear) | reference adapter; TX device call left for bench |
 | _(template)_ | _(fake cu8)_ | cu8 | ✅ | ⚠️ guarded | `examples/sdr_adapter_template.py` | ✅ | n/a (no hardware) | self-demo proves the seam; copy this |
 | _RTL-SDR_ | _pyrtlsdr_ | _cu8_ | _—_ | _n/a (RX-only)_ | _—_ | _—_ | _—_ | _example next target; copy the template_ |
 
@@ -275,8 +289,8 @@ in "Modularity guard" should mean the tests actually pass on your tree.
 
 ---
 
-*The abstractions above are real and enforced today. The gain-search engine is
-shipped and tested against mock radios; only the probe layer
-(`sources/probe.py`) remains HackRF-shaped. See `sources/base.py`,
-`sinks/tx_sink.py`, `core/gain_search.py`, and `examples/hackrf_capture.py` for
-the authoritative reference.*
+*The abstractions above are real and enforced today. The gain-search engine and
+the file-path probe layer are shipped and tested against mock radios; the
+HackRF-specific pieces are all in `examples/`. See `sources/base.py`,
+`sinks/tx_sink.py`, `sources/probe.py`, `core/gain_search.py`, and
+`examples/hackrf_capture.py` for the authoritative reference.*

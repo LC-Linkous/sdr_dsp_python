@@ -69,7 +69,7 @@ def main():
     # rate (~250 kHz, still well above the 200 kHz FM channel) BEFORE the
     # discriminator and the audio resampler. Without this the resampler runs
     # at the full capture rate and is the slowest stage by far.
-    taps = design_lowpass(100e3, fs, num_taps=101)
+    taps = design_lowpass(fs, 100e3, num_taps=101)
     dec = max(1, int(fs) // 250_000)
     inter = fs / dec
     resampler = StreamingResampler(AUDIO_RATE, int(inter))  # reduces the ratio itself
@@ -84,7 +84,7 @@ def main():
     pipe = (Pipeline(source)
             .add(StreamingFIR(taps), "filter")
             .add(StreamingDecimator(dec), "decimate")
-            .add(StreamingFMDemod(75000, inter), "fm_demod")
+            .add(StreamingFMDemod(inter, 75000), "fm_demod")
             .add(resampler, "resample")
             .tap(display, "level_meter"))
 

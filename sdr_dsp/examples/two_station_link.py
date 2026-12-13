@@ -41,7 +41,7 @@ def build_transport(snr_db, drop_first=False):
     def modulate(payload):
         # pad_symbols: guard silence so the frame's first/last symbols don't
         # sit at the buffer edges (edge effects + delay corrupt them there).
-        return fsk_modulate(build_frame(payload), SPS, 50e3, FS, pad_symbols=4)
+        return fsk_modulate(build_frame(payload), FS, SPS, 50e3, pad_symbols=4)
 
     def demodulate(iq):
         # The hardware-robust chain: smooth the instantaneous frequency

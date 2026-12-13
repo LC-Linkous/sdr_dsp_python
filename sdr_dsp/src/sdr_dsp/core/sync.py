@@ -46,7 +46,7 @@ class LoopDiagnostics:
     def to_csv(self, path: str | os.PathLike[str]) -> str:
         """Write the per-sample diagnostics to a CSV (sample, error, estimate,
         lock). Useful for plotting convergence outside the library."""
-        with open(path, "w", newline="") as f:
+        with open(path, "w", newline="", encoding="utf-8") as f:
             w = csv.writer(f)
             w.writerow(["sample", "error", "estimate", "lock"])
             for i in range(len(self.error)):
@@ -251,6 +251,10 @@ def carrier_recovery(
         phase += freq + alpha * e
         est[i] = phase
 
+    if not (diagnostics or csv_path):
+        # the lock trace is a per-sample sliding-window statistic that costs
+        # several times what the loop itself does; skip it when nobody asked
+        return out
     lock, locked = _lock_trace(err, threshold=lock_threshold)
     diag = LoopDiagnostics(err, est, lock, locked)
     if csv_path:
@@ -417,9 +421,13 @@ def symbol_sync(
     # tau is the current sampling position (in samples); advances by ~sps each
     # symbol, nudged by the timing error. `rate` is the integrator: the loop's
     # running estimate of the symbol-period error, in samples per symbol.
-    tau = sps
+    # Sampling starts at sample 0: after a centered matched filter symbol k
+    # peaks at k*sps, so starting one symbol in would drop symbol 0 of every
+    # burst.
+    tau = 0.0
     rate = 0.0
     steps = []
+    first = True
     while tau < n - 1:
         sample = interp(tau)
         # Sign convention for every TED: sampling LATE (tau past the symbol
@@ -448,6 +456,11 @@ def symbol_sync(
                               - np.conj(dec) * prev_sym))
             prev_decision = dec
 
+        if first and method != "early_late":
+            # Gardner and M&M compare against the previous symbol; the first
+            # symbol has none, so it contributes no timing error.
+            e = 0.0
+        first = False
         e = e * norm                              # -> samples of timing error
         out.append(sample)
         errs.append(e)
@@ -460,6 +473,9 @@ def symbol_sync(
         steps.append(step - rate)        # the correction beyond the tracked rate
         ests.append(tau % sps)
 
+    syms = np.array(out, dtype=np.complex64)
+    if not (diagnostics or csv_path):
+        return syms                      # no one asked for the lock trace
     err = np.array(errs, dtype=np.float64)
     est = np.array(ests, dtype=np.float64)
     limit = sps / 16.0 if lock_threshold is None else float(lock_threshold)
@@ -467,5 +483,4 @@ def symbol_sync(
     diag = LoopDiagnostics(err, est, lock, locked)
     if csv_path:
         diag.to_csv(csv_path)
-    syms = np.array(out, dtype=np.complex64)
     return (syms, diag) if diagnostics else syms

@@ -39,14 +39,17 @@ from __future__ import annotations
 
 import argparse
 import sys
+from pathlib import Path
 
 import numpy as np
 
 from sdr_dsp.core import capture_health, fm_pilot_excess_db, search_gain
-from sdr_dsp.sources.probe import probe_capture
+# The HackRF probe helper lives with the other HackRF adapters in examples/.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "examples"))
+from hackrf_probe import hackrf_probe_capture
 
 SAMPLE_RATE = 2_000_000
-CHANNEL_BW = 100_000          # half-width used for the carrier check
+CHANNEL_BW = 200_000          # full channel width for the carrier check
 PILOT_OK_DB = 6.0             # pilot excess above this = broadcast FM present
 DETECT_THRESHOLD_DB = 6.0     # sweep prominence for a station candidate
 MIN_STATION_SPACING_HZ = 300_000
@@ -151,14 +154,13 @@ def score_station(h, freq_hz):
     the pilot excess -- the number that decides. None on capture failure.
     """
     def probe(lna, vga, amp):
-        return probe_capture(h, freq_hz, SAMPLE_RATE,
-                             int(SAMPLE_RATE * 0.05),
-                             lna=lna, vga=vga, amp=amp)
+        return hackrf_probe_capture(h, SAMPLE_RATE, freq_hz, int(SAMPLE_RATE * 0.05),
+                                    lna=lna, vga=vga, amp=amp)
 
     r = search_gain(probe,
                     quality=lambda iq: fm_pilot_excess_db(iq, SAMPLE_RATE))
-    iq = probe_capture(h, freq_hz, SAMPLE_RATE, int(SAMPLE_RATE * 0.2),
-                       lna=r["lna"], vga=r["vga"], amp=r["amp"])
+    iq = hackrf_probe_capture(h, SAMPLE_RATE, freq_hz, int(SAMPLE_RATE * 0.2),
+                              lna=r["lna"], vga=r["vga"], amp=r["amp"])
     health = capture_health(iq, SAMPLE_RATE, channel_bw_hz=CHANNEL_BW)
     pilot = fm_pilot_excess_db(iq, SAMPLE_RATE)
     # Refine the frequency from the capture itself: sweep bins rarely sit on
@@ -185,8 +187,8 @@ def score_station(h, freq_hz):
 
 def verify_quiet(h, freq_hz):
     """A quiet frequency must FAIL the health check at moderate gain."""
-    iq = probe_capture(h, freq_hz, SAMPLE_RATE, int(SAMPLE_RATE * 0.2),
-                       lna=24, vga=30, amp=False)
+    iq = hackrf_probe_capture(h, SAMPLE_RATE, freq_hz, int(SAMPLE_RATE * 0.2),
+                              lna=24, vga=30, amp=False)
     health = capture_health(iq, SAMPLE_RATE, channel_bw_hz=CHANNEL_BW)
     pilot = fm_pilot_excess_db(iq, SAMPLE_RATE)
     quiet = (not health["ok"]) and (pilot is None or pilot < PILOT_OK_DB)

@@ -1,8 +1,8 @@
 # Contributing to sdr_dsp_python
 
 Thanks for your interest. This is a **personal project**, built for
-experimental and educational purposes, and it's still pre-release — not yet on
-PyPI, with the API still moving between minor versions.
+experimental and educational purposes, and it's still pre-1.0 — the API can
+change between minor versions.
 
 ## Issues yes, pull requests not yet
 

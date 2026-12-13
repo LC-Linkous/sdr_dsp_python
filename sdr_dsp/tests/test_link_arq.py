@@ -150,7 +150,7 @@ def test_protocol_over_fsk_chain():
     sps = 20
 
     def modulate(payload):
-        return fsk_modulate(build_frame(payload), sps, 50e3, fs)
+        return fsk_modulate(build_frame(payload), fs, sps, 50e3)
 
     def demodulate(iq):
         bits = fsk_demod(iq, fs)[sps // 2::sps]

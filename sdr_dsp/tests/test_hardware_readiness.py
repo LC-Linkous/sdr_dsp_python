@@ -29,7 +29,7 @@ PAYLOAD = b"hello bench"
 
 
 def _tx(payload=PAYLOAD, pad=4):
-    return fsk_modulate(build_frame(payload), SPS, DEV, FS, pad_symbols=pad)
+    return fsk_modulate(build_frame(payload), FS, SPS, DEV, pad_symbols=pad)
 
 
 def _rx(iq, sps=SPS):
@@ -105,7 +105,7 @@ def test_fsk_demod_rejects_unknown_string_threshold():
 def test_fsk_demod_defaults_unchanged():
     """threshold_hz=0.0, smooth_samples=0 must produce the exact legacy
     per-sample output."""
-    iq = fsk_modulate([1, 0, 1, 1, 0], SPS, DEV, FS)
+    iq = fsk_modulate([1, 0, 1, 1, 0], FS, SPS, DEV)
     legacy = (np.diff(np.unwrap(np.angle(iq))) > 0).astype(np.uint8)
     out = fsk_demod(iq, FS)
     assert len(out) == len(iq) - 1
@@ -116,8 +116,8 @@ def test_fsk_demod_defaults_unchanged():
 
 def test_pad_symbols_wraps_legacy_output_exactly():
     bits = build_frame(b"x")
-    a = fsk_modulate(bits, SPS, DEV, FS)
-    b = fsk_modulate(bits, SPS, DEV, FS, pad_symbols=4)
+    a = fsk_modulate(bits, FS, SPS, DEV)
+    b = fsk_modulate(bits, FS, SPS, DEV, pad_symbols=4)
     n = 4 * SPS
     assert len(b) == len(a) + 2 * n
     assert np.all(b[:n] == 0) and np.all(b[-n:] == 0)
@@ -127,7 +127,7 @@ def test_pad_symbols_wraps_legacy_output_exactly():
 def test_pad_symbols_on_all_digital_modulators():
     from sdr_dsp.core import bpsk_modulate, qpsk_modulate
     assert len(ook_modulate([1, 0], 10, pad_symbols=3)) == 20 + 60
-    assert len(fsk_modulate([1, 0], 10, DEV, FS, pad_symbols=3)) == 20 + 60
+    assert len(fsk_modulate([1, 0], FS, 10, DEV, pad_symbols=3)) == 20 + 60
     assert len(bpsk_modulate([1, 0], 10, pad_symbols=3)) == 20 + 60
     assert len(qpsk_modulate([1, 0, 1, 1], 10, pad_symbols=3)) == 20 + 60
 
@@ -185,8 +185,7 @@ def _livelink(carry):
     engine = _SpyEngine()
     sink = LoopbackSink(FS)
     link = LiveLink(engine, sink,
-                    modulate=lambda p: fsk_modulate(build_frame(p), SPS, DEV,
-                                                    FS, pad_symbols=4),
+                    modulate=lambda p: fsk_modulate(build_frame(p), FS, SPS, DEV, pad_symbols=4),
                     demodulate=_rx, carry_samples=carry)
     return engine, link
 
@@ -224,11 +223,9 @@ def test_livelink_carry_duplicates_are_arq_safe():
     delivered = []
     sink = LoopbackSink(FS)
     link = LiveLink(arq, sink,
-                    modulate=lambda p: fsk_modulate(build_frame(p), SPS, DEV,
-                                                    FS, pad_symbols=4),
+                    modulate=lambda p: fsk_modulate(build_frame(p), FS, SPS, DEV, pad_symbols=4),
                     demodulate=_rx, carry_samples=len(_tx()) * 2)
-    frame_iq = fsk_modulate(build_frame(pack_payload(0, 0, b"dup")), SPS, DEV,
-                            FS, pad_symbols=4)
+    frame_iq = fsk_modulate(build_frame(pack_payload(0, 0, b"dup")), FS, SPS, DEV, pad_symbols=4)
     # feed the same region twice via overlap: whole frame, then a tail block
     outs = link.on_rx_iq(frame_iq)
     outs += link.on_rx_iq(np.zeros(64, dtype=np.complex64))

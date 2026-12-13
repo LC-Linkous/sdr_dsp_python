@@ -81,7 +81,7 @@ def test_decimator_reset_restarts_phase():
 
 
 def test_mixer_reset_restarts_lo_phase():
-    mix = StreamingMixer(100e3, FS)
+    mix = StreamingMixer(FS, 100e3)
     block = np.ones(256, dtype=np.complex64)
     first = mix(block)
     mix(block)                                       # advances the LO
@@ -138,7 +138,7 @@ def test_roll_tail_zero_length_history():
 
 def test_pipeline_repr_describe_and_stats_str():
     src = ArraySource(_tone(1e3, 1000), FS, block_size=250)
-    taps = design_lowpass(100e3, FS, num_taps=15)
+    taps = design_lowpass(FS, 100e3, num_taps=15)
     seen = []
     pipe = (Pipeline(src)
             .add(StreamingFIR(taps), "lpf")

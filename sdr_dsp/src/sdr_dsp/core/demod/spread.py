@@ -19,6 +19,7 @@ from typing import Any
 
 import numpy as np
 from .._validate import positive_int
+from .. import _validate as _v
 
 
 def dsss_despread(iq: Any, code: Any, samples_per_chip: int = 1) -> np.ndarray:
@@ -71,6 +72,7 @@ def fhss_detect_hops(
     Returns (times, hop_freqs) where hop_freqs[i] is the peak frequency (Hz,
     offset by center_freq) during time slice times[i].
     """
+    _v.positive("sample_rate", sample_rate)
     from ..spectral import spectrogram
     freqs, times, sxx = spectrogram(iq, sample_rate, nfft=nfft,
                                     overlap=overlap, center_freq=center_freq)

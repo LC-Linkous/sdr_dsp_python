@@ -59,7 +59,7 @@ def main():
 
     # is there anything here to demodulate?
     if not args.no_check:
-        health = capture_health(iq, fs, channel_bw_hz=args.audio_bw)
+        health = capture_health(iq, fs, channel_bw_hz=2 * args.audio_bw)
         if health["ok"]:
             print(f"[*] capture peaks at ~{health['adc_counts']:.0f} of 127 "
                   f"ADC counts, channel "
@@ -70,7 +70,7 @@ def main():
             print("[!] continuing anyway -- expect noise in the output WAV.")
 
     # lowpass to the (narrow) AM channel
-    taps = design_lowpass(args.audio_bw, fs, num_taps=CHANNEL_TAPS)
+    taps = design_lowpass(fs, args.audio_bw, num_taps=CHANNEL_TAPS)
     iq = fir_apply(iq, taps)
     print(f"[*] filtered to +/-{args.audio_bw/1e3:g} kHz channel")
 

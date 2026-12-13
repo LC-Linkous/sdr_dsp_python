@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -19,14 +18,30 @@ from typing import Any
 import numpy as np
 
 # SigMF datatype string -> (numpy dtype, is_complex, bytes/component)
-_DTYPES = {
-    "ci8": (np.int8, True),
-    "ci16_le": (np.int16, True),
-    "cf32_le": (np.float32, True),
-    "cf64_le": (np.float64, True),
-    "ri8": (np.int8, False),
-    "rf32_le": (np.float32, False),
+_DTYPES: dict[str, tuple[np.dtype[Any], bool]] = {
+    "ci8": (np.dtype(np.int8), True),
+    # the _le types are little-endian on disk whatever the host is
+    "ci16_le": (np.dtype("<i2"), True),
+    "cf32_le": (np.dtype("<f4"), True),
+    "cf64_le": (np.dtype("<f8"), True),
+    "ri8": (np.dtype(np.int8), False),
+    "rf32_le": (np.dtype("<f4"), False),
 }
+
+# sidecar keys save_iq writes itself; a caller's extra_global may not set them
+_RESERVED_GLOBAL = ("core:datatype", "core:sample_rate", "core:version")
+
+
+def _datatype(meta: dict[str, Any]) -> str:
+    """The sidecar's core:datatype, which says how to read the data file."""
+    dtype_str = meta.get("global", {}).get("core:datatype")
+    if dtype_str is None:
+        # guessing (this used to assume ci8) decodes any other format as noise
+        raise ValueError("the SigMF sidecar has no core:datatype, so the data "
+                         "file cannot be interpreted")
+    if dtype_str not in _DTYPES:
+        raise ValueError(f"unsupported SigMF datatype: {dtype_str}")
+    return dtype_str
 
 
 @dataclass
@@ -107,27 +122,21 @@ class Annotation:
 # the last dot as the suffix, so on "fm_98.1MHz_8Msps" (no extension) it would
 # replace ".1MHz_8Msps" and point at "fm_98.sigmf-meta" -- a wrong, shorter
 # name that a neighbouring recording could share.
-_KNOWN_EXTS = (".sigmf-meta", ".sigmf-data", ".iq", ".cf32", ".ci8")
-
-
-_EXT_LIKE = re.compile(r"\.[A-Za-z][A-Za-z0-9]{0,5}$")
+_KNOWN_EXTS = (".sigmf-meta", ".sigmf-data", ".iq", ".bin", ".dat", ".raw",
+               ".cf32", ".fc32", ".cf64", ".ci8", ".cs8", ".cu8", ".ci16", ".cs16")
 
 
 def _stem(p: Path) -> Path:
     """The path without its capture extension.
 
-    Strips a known capture extension, or any short, letter-led trailing
-    suffix (".bin", ".dat", ".raw"). Leaves a dotted run that is not shaped
-    like an extension alone: ".1MHz_8Msps" starts with a digit and is part of
-    the name.
+    Strips a known capture extension (_KNOWN_EXTS) and nothing else. Any
+    other dotted run is part of the name: "fm_98.1MHz_8Msps" keeps its
+    ".1MHz_8Msps", and "run.v1" and "run.v2" stay two different recordings.
     """
     name = p.name
     for ext in _KNOWN_EXTS:
-        if name.endswith(ext):
+        if name.endswith(ext) and len(name) > len(ext):
             return p.with_name(name[:-len(ext)])
-    m = _EXT_LIKE.search(name)
-    if m and m.start() > 0:
-        return p.with_name(name[:m.start()])
     return p
 
 
@@ -165,7 +174,9 @@ def _data_path(path: str | os.PathLike[str]) -> Path:
 def read_meta(path: str | os.PathLike[str]) -> dict[str, Any]:
     """Read a .sigmf-meta sidecar into a dict. Accepts the meta or data path."""
     mp = _meta_path(path)
-    with open(mp, "r") as f:
+    # SigMF metadata is UTF-8 by specification; the platform default (cp1252
+    # on Windows) would garble or reject non-ASCII descriptions
+    with open(mp, "r", encoding="utf-8") as f:
         return json.load(f)
 
 
@@ -179,9 +190,7 @@ def iq_info(path: str | os.PathLike[str]) -> dict[str, Any]:
     """
     meta = read_meta(path)
     dp = _data_path(path)
-    dtype_str = meta.get("global", {}).get("core:datatype", "ci8")
-    if dtype_str not in _DTYPES:
-        raise ValueError(f"unsupported SigMF datatype: {dtype_str}")
+    dtype_str = _datatype(meta)
     np_dtype, is_complex = _DTYPES[dtype_str]
     comps = 2 if is_complex else 1
     itemsize = np.dtype(np_dtype).itemsize
@@ -218,13 +227,15 @@ def load_iq(
 
     Returns (iq_complex64, meta_dict). The datatype is read from the sidecar so
     hackrfpy's ci8 captures decode correctly; everything is normalized to
-    complex64 in roughly [-1, 1).
+    complex64 in roughly [-1, 1). Raises ValueError if the sidecar does not
+    say what the datatype is.
     """
+    if count is not None and count < 0:
+        # numpy reads count=-1 as "everything"
+        raise ValueError(f"count must be >= 0 (or None for all), got {count}")
     meta = read_meta(path)
     dp = _data_path(path)
-    dtype_str = meta.get("global", {}).get("core:datatype", "ci8")
-    if dtype_str not in _DTYPES:
-        raise ValueError(f"unsupported SigMF datatype: {dtype_str}")
+    dtype_str = _datatype(meta)
     np_dtype, is_complex = _DTYPES[dtype_str]
 
     comps = 2 if is_complex else 1
@@ -270,25 +281,29 @@ def save_iq(
     annotations: an optional list of Annotation objects (or raw SigMF annotation
     dicts) to record labeled regions of the capture. They round-trip: load_iq /
     read_annotations read them back as Annotation objects.
+
+    extra_global adds keys to the sidecar's global object. It may not set
+    core:datatype, core:sample_rate or core:version, which describe the data
+    this function writes. Everything in it must be JSON-serializable (convert
+    numpy scalars with int()/float()); the sidecar is serialized before either
+    file is touched, so a bad value raises without disturbing an existing
+    recording at that path.
     """
     p = Path(path)
     # see _KNOWN_EXTS for why this is not with_suffix
     data_p = _with_ext(p, ".sigmf-data")
     meta_p = _with_ext(p, ".sigmf-meta")
 
-    iq = np.asarray(iq, dtype=np.complex64)
-    # interleave I,Q as float32 little-endian
-    inter = np.empty(len(iq) * 2, dtype="<f4")
-    inter[0::2] = iq.real
-    inter[1::2] = iq.imag
-    inter.tofile(data_p)
-
-    g = {
+    g: dict[str, Any] = {
         "core:datatype": "cf32_le",
         "core:sample_rate": float(sample_rate),
         "core:version": "1.0.0",
     }
     if extra_global:
+        clash = [k for k in _RESERVED_GLOBAL if k in extra_global]
+        if clash:
+            raise ValueError(f"extra_global may not set {', '.join(clash)}: save_iq "
+                             "writes cf32_le data and sets these itself")
         g.update(extra_global)
     # serialize annotations: accept Annotation objects or already-dict form
     ann_list: list[dict[str, Any]] = []
@@ -309,8 +324,16 @@ def save_iq(
                       "core:frequency": float(center_freq)}],
         "annotations": ann_list,
     }
-    with open(meta_p, "w") as f:
-        json.dump(meta, f, indent=2)
+    meta_text = json.dumps(meta, indent=2)     # raises here, before any write
+
+    iq = np.asarray(iq, dtype=np.complex64)
+    # interleave I,Q as float32 little-endian
+    inter = np.empty(len(iq) * 2, dtype="<f4")
+    inter[0::2] = iq.real
+    inter[1::2] = iq.imag
+    inter.tofile(data_p)
+    with open(meta_p, "w", encoding="utf-8") as f:
+        f.write(meta_text)
     return str(data_p), str(meta_p)
 
 

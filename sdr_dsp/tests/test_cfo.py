@@ -58,7 +58,7 @@ def test_recovers_injected_cfo_with_sign(true_cfo):
 
 def test_click_trimming_rejects_discriminator_spikes():
     # The documented click trim: discriminator samples beyond trim_hz (default
-    # 1.5 x channel_bw_hz) are dropped before the mean, so phase-wrap "clicks"
+    # 0.75 x channel_bw_hz) are dropped before the mean, so phase-wrap "clicks"
     # from deep fades do not bias the estimate. Disabling the trim passed every
     # test, so pin it: 1500 forward phase jumps of 0.8*pi (each a +192 kHz
     # spike, above the 150 kHz trim) spread over 0.3 s bias the untrimmed mean

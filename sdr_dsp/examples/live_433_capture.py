@@ -38,7 +38,7 @@ def main():
     n = int(args.rate * args.seconds)
     print(f"[*] capturing {args.seconds}s @ {args.freq/1e6:g} MHz, "
           f"{args.rate/1e6:g} Msps  (press your device NOW)")
-    with HackRFCapture(args.freq, args.rate, lna=args.lna, vga=args.vga,
+    with HackRFCapture(args.rate, args.freq, lna=args.lna, vga=args.vga,
                        amp=args.amp) as src:
         iq = src.read(n)
 

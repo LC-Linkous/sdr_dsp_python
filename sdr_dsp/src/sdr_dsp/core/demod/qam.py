@@ -29,7 +29,7 @@ def qam16_demod(symbols: Any, normalize: bool = True) -> DemodResult:
     unlike PSK). Recover first, then normalize:
 
         corr = carrier_recovery(iq, method="costas", order=4)
-        syms = symbol_sym(corr, sps)
+        syms = symbol_sync(corr, sps)
         bits, pts = qam16_demod(syms)   # normalize=True scales by RMS
 
     The 16 points sit on a 4x4 grid at I,Q in {-3,-1,+1,+3} (scaled). Each axis

@@ -36,12 +36,13 @@ def _check_design(sample_rate: float, num_taps: int, window: Any) -> tuple[float
 # DESIGN (scipy) -- produce filter coefficients
 # --------------------------------------------------------------------------
 def design_lowpass(
-    cutoff_hz: float, sample_rate: float, num_taps: int = 101, window: Any = "hamming"
+    sample_rate: float, cutoff_hz: float, num_taps: int = 101, window: Any = "hamming"
 ) -> np.ndarray:
     """Design a lowpass FIR. Returns tap coefficients (numpy array).
 
+    sample_rate: Hz. First, as everywhere in the library: the sample rate
+                 comes before any frequency argument.
     cutoff_hz:   passband edge in Hz.
-    sample_rate: Hz.
     num_taps:    filter length (odd recommended for a linear-phase Type-I FIR).
     """
     sample_rate, num_taps = _check_design(sample_rate, num_taps, window)
@@ -54,13 +55,13 @@ def design_lowpass(
 
 
 def design_bandpass(
+    sample_rate: float,
     low_hz: float,
     high_hz: float,
-    sample_rate: float,
     num_taps: int = 101,
     window: Any = "hamming",
 ) -> np.ndarray:
-    """Design a bandpass FIR. Returns tap coefficients."""
+    """Design a bandpass FIR passing low_hz..high_hz. Returns tap coefficients."""
     sample_rate, num_taps = _check_design(sample_rate, num_taps, window)
     nyq = sample_rate / 2.0
     if not 0 < low_hz < high_hz < nyq:
@@ -71,7 +72,7 @@ def design_bandpass(
 
 
 def design_highpass(
-    cutoff_hz: float, sample_rate: float, num_taps: int = 101, window: Any = "hamming"
+    sample_rate: float, cutoff_hz: float, num_taps: int = 101, window: Any = "hamming"
 ) -> np.ndarray:
     """Design a highpass FIR. Returns tap coefficients."""
     sample_rate, num_taps = _check_design(sample_rate, num_taps, window)
@@ -89,6 +90,19 @@ def design_highpass(
 # --------------------------------------------------------------------------
 # APPLY (sdr_dsp's own) -- the convolution that processes the signal
 # --------------------------------------------------------------------------
+def _real_taps(taps: Any) -> np.ndarray:
+    """Taps as a non-empty 1-D float64 array. Complex taps are refused: these
+    functions filter I and Q with the same real coefficients, and casting a
+    complex filter to float would silently drop its imaginary part."""
+    if np.iscomplexobj(taps):
+        raise TypeError("taps must be real; for a filter centred off 0 Hz, "
+                        "shift the signal (frequency_shift) and use real taps")
+    taps = np.asarray(taps, dtype=np.float64)
+    if taps.ndim != 1 or taps.size == 0:
+        raise ValueError("taps must be a non-empty 1-D array")
+    return taps
+
+
 def fir_apply(iq: Any, taps: Any) -> np.ndarray:
     """Apply an FIR filter to a signal by direct convolution. OUR code.
 
@@ -99,11 +113,16 @@ def fir_apply(iq: Any, taps: Any) -> np.ndarray:
 
     Returns an array the same length as ``iq`` (the causal 'full' convolution
     truncated to the first len(iq) samples -- matching lfilter's output).
+
+    Delay: NOT compensated. This is the causal filter, so a linear-phase FIR
+    delays the signal by (len(taps) - 1) / 2 samples and the last that many
+    samples of the response fall off the end. Use ``fir_apply_centered`` for
+    output time-aligned with the input. (Two functions rather than a flag,
+    because the causal form is the one a streaming chain can reproduce:
+    ``StreamingFIR`` matches this function, not the centered one.)
     """
     iq = np.asarray(iq)
-    taps = np.asarray(taps, dtype=np.float64)
-    if taps.ndim != 1 or taps.size == 0:
-        raise ValueError("taps must be a non-empty 1-D array")
+    taps = _real_taps(taps)
     # 'full' convolution then keep the first N samples => identical to the
     # causal FIR (lfilter with a=[1]). For complex input, convolve the real
     # and imaginary parts (np.convolve is real-only per call).
@@ -119,12 +138,20 @@ def fir_apply_centered(iq: Any, taps: Any) -> np.ndarray:
 
     A linear-phase FIR of length L delays the signal by (L-1)/2 samples. For
     analysis where you want the output time-aligned with the input, this
-    returns the 'same'-mode convolution (centered), trimming the delay.
+    returns the centered part of the convolution, trimming the delay.
+
+    The output always has exactly len(iq) samples. (numpy's mode="same"
+    returns max(len(iq), len(taps)) samples, so an input shorter than the
+    filter would come back longer than it went in.)
     """
     iq = np.asarray(iq)
-    taps = np.asarray(taps, dtype=np.float64)
+    taps = _real_taps(taps)
+    n = len(iq)
+    start = (len(taps) - 1) // 2
+    if n == 0:
+        return np.zeros(0, dtype=np.complex64 if np.iscomplexobj(iq) else np.float64)
     if np.iscomplexobj(iq):
-        re = np.convolve(iq.real, taps, mode="same")
-        im = np.convolve(iq.imag, taps, mode="same")
+        re = np.convolve(iq.real, taps, mode="full")[start:start + n]
+        im = np.convolve(iq.imag, taps, mode="full")[start:start + n]
         return (re + 1j * im).astype(np.complex64)
-    return np.convolve(iq, taps, mode="same").astype(np.float64)
+    return np.convolve(iq, taps, mode="full")[start:start + n].astype(np.float64)

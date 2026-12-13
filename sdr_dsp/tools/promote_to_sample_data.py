@@ -77,7 +77,7 @@ PROJECT = HERE.parent
 DEV_DIR = PROJECT / "dev_data"
 SAMPLE_DIR = PROJECT / "sample_data"
 
-FM_CHANNEL_BW = 100_000
+FM_CHANNEL_BW = 200_000          # full channel width for carrier checks
 
 
 def load_manifests(dev_dir=None):

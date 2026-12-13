@@ -42,6 +42,12 @@ class FileSource:
         count: int | None = None,
         offset_samples: int = 0,
     ) -> None:
+        if int(block_size) < 1:
+            raise ValueError(f"block_size must be >= 1, got {block_size!r}")
+        if count is not None and count < 0:
+            raise ValueError(f"count must be >= 0 (or None for all), got {count!r}")
+        if int(offset_samples) < 0:
+            raise ValueError(f"offset_samples must be >= 0, got {offset_samples!r}")
         self.path = path
         self.block_size = int(block_size)
         self._count = count

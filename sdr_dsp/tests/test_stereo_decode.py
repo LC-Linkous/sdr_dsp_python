@@ -26,8 +26,8 @@ def _multiplex(left, right, fs, pilot_level=0.09):
     t = np.arange(len(left)) / fs
     pilot_ph = 2 * np.pi * PILOT_HZ * t
     return ((left + right)
-            + (left - right) * np.cos(2 * pilot_ph)
-            + pilot_level * np.cos(pilot_ph))
+            + (left - right) * np.sin(2 * pilot_ph)
+            + pilot_level * np.sin(pilot_ph))
 
 
 def _tone(freq, n, fs, amp=0.8):
@@ -108,7 +108,7 @@ def test_sum_of_channels_is_mono_compatible():
     # filtering the decoder's sum path uses, so they align in time.
     from sdr_dsp.core import design_lowpass, fir_apply_centered
     mono_ref = fir_apply_centered(
-        mpx, design_lowpass(15_000, COMP_FS, num_taps=int(COMP_FS / 800) | 1))
+        mpx, design_lowpass(COMP_FS, 15_000, num_taps=int(COMP_FS / 800) | 1))
     s = 1500
     stereo_sum = (left + right)[s:-s]      # == sum path == mono
     mono_ref = mono_ref[s:-s]
@@ -133,7 +133,7 @@ def test_real_capture_has_recoverable_stereo():
 
     iq, meta = load_iq(str(SAMPLE))
     fs = float(meta["global"]["core:sample_rate"])
-    ch = fir_apply(iq, design_lowpass(100e3, fs, num_taps=201))[201:]
+    ch = fir_apply(iq, design_lowpass(fs, 100e3, num_taps=201))[201:]
     ch = ch[::int(fs) // COMP_FS]
     composite = fm_demod(ch, deviation_hz=75e3, sample_rate=COMP_FS)
 
@@ -144,8 +144,9 @@ def test_real_capture_has_recoverable_stereo():
     side = (left - right) / 2
     ratio = _rms(side) / _rms(mono)
     # real music has meaningful but not dominant side energy; a mono station
-    # would sit near 0. Measured ~0.4 on this capture.
-    assert ratio > 0.05, (
+    # would sit near 0. Measured ~0.45 on this capture; a 38 kHz reference in
+    # quadrature with the subcarrier leaves only ~0.2 of leakage and noise.
+    assert ratio > 0.3, (
         f"no stereo content recovered (side/mono {ratio:.3f}); either the "
         f"decoder failed or the pilot lock was lost")
     assert ratio < 1.5, f"implausible side/mono {ratio:.3f} -- decode unstable"

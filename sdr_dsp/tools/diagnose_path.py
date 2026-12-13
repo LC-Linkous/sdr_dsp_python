@@ -66,7 +66,7 @@ def carrier_offset_hz(iq, rate, span=600e3, nfft=8192):
 
 
 def measure(tag, iq, rate):
-    h = capture_health(iq, rate, channel_bw_hz=100e3)
+    h = capture_health(iq, rate, channel_bw_hz=200e3)
     p = fm_pilot_excess_db(iq, rate)
     off = carrier_offset_hz(iq, rate)
     ptxt = "  n/a" if p is None else f"{p:+5.1f}"
@@ -78,12 +78,12 @@ def measure(tag, iq, rate):
 
 def demod_to_wav(iq, rate, out_path):
     import wave
-    taps = design_lowpass(100e3, rate, num_taps=201)
+    taps = design_lowpass(rate, 100e3, num_taps=201)
     iq = fir_apply(iq, taps)[len(taps):]
     audio = fm_demod(iq, deviation_hz=75e3, sample_rate=rate)
     audio = resample_poly(audio, 48_000, int(rate))
     audio = deemphasis(audio, 48_000)
-    audio = fir_apply(audio, design_lowpass(15_000, 48_000, num_taps=101))
+    audio = fir_apply(audio, design_lowpass(48_000, 15_000, num_taps=101))
     audio = audio[2000:]
     peak = np.percentile(np.abs(audio), 99.9) or 1.0
     pcm = np.clip(audio / peak * 0.9, -1, 1)

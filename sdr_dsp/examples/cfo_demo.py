@@ -74,7 +74,7 @@ def main():
         assert np.array_equal(iq, before)
         print("[*] measure-only (the signal is unchanged). Pass --correct to "
               "shift it to center.")
-        print(f"    to correct yourself: frequency_shift(iq, {-cfo:.0f}, fs)")
+        print(f"    to correct yourself: frequency_shift(iq, fs, {-cfo:.0f})")
         return 0
 
     # CORRECT -- your explicit choice

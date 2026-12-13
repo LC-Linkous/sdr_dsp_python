@@ -549,15 +549,15 @@ wheels = [
 
 [[package]]
 name = "hackrfpy"
-version = "1.1.0"
+version = "1.2.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "numpy", version = "2.5.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/cb/53/f252eb521817446f8198ff9ab298d2417791ec9d78b30f09ed260205ad4e/hackrfpy-1.1.0.tar.gz", hash = "sha256:1abdf2ecd98a8d4b9f64b30064d7a15ef65e8bc39972215016ea9b293b97b3e3", size = 59030, upload-time = "2026-09-20T00:54:41.202Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/05/9c/ecca970813549e825ddbfadb130f66c5d82bc5ef36683d8bb6736f819dd1/hackrfpy-1.2.0.tar.gz", hash = "sha256:6c514ab0fb02e67e554795be594b4701d4dd3b93939eb3f324dab7e8c95f6942", size = 61233, upload-time = "2026-11-14T23:13:12.943Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/d5/99/f5516cb05ca4ac91d996a2af2a7fc0a330f6b530807fa720283ca3c45521/hackrfpy-1.1.0-py3-none-any.whl", hash = "sha256:8d239e6e3558b5809ef8effdda6309a2bccc09420ac4ef7eba0d9aa200029a87", size = 67845, upload-time = "2026-09-20T00:54:39.717Z" },
+    { url = "https://files.pythonhosted.org/packages/13/08/45847696b69a39cd26eb50fea799cc4b9f28e9f1fb7b6a155c896277cd6d/hackrfpy-1.2.0-py3-none-any.whl", hash = "sha256:0eab20fe7bb8ba4d715a8e94c92a45a672a2e7cadb62618094db06320b12740d", size = 70132, upload-time = "2026-11-14T23:13:11.345Z" },
 ]
 
 [[package]]
@@ -1527,8 +1527,8 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "hackrfpy", marker = "extra == 'examples'", specifier = ">=1.1.0" },
-    { name = "hackrfpy", marker = "extra == 'examples-hackrf'", specifier = ">=1.1.0" },
+    { name = "hackrfpy", marker = "extra == 'examples'", specifier = ">=1.2.0" },
+    { name = "hackrfpy", marker = "extra == 'examples-hackrf'", specifier = ">=1.2.0" },
     { name = "matplotlib", marker = "extra == 'examples'", specifier = ">=3.8" },
     { name = "matplotlib", marker = "extra == 'plotting'", specifier = ">=3.8" },
     { name = "numpy", specifier = ">=1.26" },
@@ -1540,7 +1540,7 @@ provides-extras = ["plotting", "audio", "examples-hackrf", "examples"]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "hackrfpy", specifier = ">=1.1.0" },
+    { name = "hackrfpy", specifier = ">=1.2.0" },
     { name = "matplotlib", specifier = ">=3.8" },
     { name = "mypy", specifier = ">=1.10" },
     { name = "pyflakes", specifier = ">=3.2" },

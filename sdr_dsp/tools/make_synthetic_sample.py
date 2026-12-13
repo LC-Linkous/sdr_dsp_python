@@ -116,8 +116,8 @@ def make_capture(seconds, seed=20260914):
 
     pilot_ph = 2 * np.pi * PILOT_HZ * t
     mpx = (0.45 * (L + R)
-           + 0.45 * (L - R) * np.cos(2 * pilot_ph)     # 38 kHz, pilot-locked
-           + PILOT_LEVEL * np.cos(pilot_ph))
+           + 0.45 * (L - R) * np.sin(2 * pilot_ph)     # 38 kHz, pilot-locked
+           + PILOT_LEVEL * np.sin(pilot_ph))             # (broadcast-standard phase)
     # RDS-like ripple: 57 kHz BPSK at 1187.5 baud, biphase-ish shaping
     baud = 1187.5
     bits = rng.integers(0, 2, int(seconds * baud) + 2) * 2 - 1

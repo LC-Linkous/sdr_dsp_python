@@ -17,7 +17,7 @@ This module lives alongside ``core/channel.py`` deliberately: ``channel.py``
 models *propagation* (AWGN, CFO, delay — what happens between radios), while
 this module models the *transmitter itself* (what a specific device stamps on
 everything it sends). A full synthetic capture is
-``apply_channel(apply_device_impairments(clean, device, ...))``.
+``apply_channel(apply_device_impairments(clean, fs, device, ...))``.
 """
 
 from __future__ import annotations
@@ -26,6 +26,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy as np
+from . import _validate as _v
 
 __all__ = [
     "add_iq_imbalance",
@@ -148,10 +149,10 @@ def add_phase_noise(
     ----------
     iq : np.ndarray
         Complex baseband input. Not mutated.
-    linewidth_hz : float
-        Oscillator linewidth (Hz). 0 = ideal oscillator (no phase noise).
     sample_rate : float
         Sample rate (Hz).
+    linewidth_hz : float
+        Oscillator linewidth (Hz). 0 = ideal oscillator (no phase noise).
     seed : int, optional
         Seed for the random walk; fixing it makes the result deterministic (so
         one seed == one repeatable "device").
@@ -161,6 +162,7 @@ def add_phase_noise(
     np.ndarray
         complex64, same length as input.
     """
+    _v.positive("sample_rate", sample_rate)
     s = np.asarray(iq, dtype=np.complex64)
     if linewidth_hz <= 0.0:
         return s.copy()
@@ -223,8 +225,8 @@ def make_device_impairments(seed: int) -> DeviceImpairments:
 
 def apply_device_impairments(
     iq: np.ndarray,
-    device: DeviceImpairments,
     sample_rate: float,
+    device: DeviceImpairments,
     carrier_hz: float,
     seed: int | None = None,
 ) -> np.ndarray:
@@ -240,10 +242,10 @@ def apply_device_impairments(
     ----------
     iq : np.ndarray
         Clean complex baseband. Not mutated.
-    device : DeviceImpairments
-        The signature to stamp on.
     sample_rate : float
         Sample rate (Hz).
+    device : DeviceImpairments
+        The signature to stamp on.
     carrier_hz : float
         Nominal carrier (Hz), needed to turn ppm into an absolute CFO.
     seed : int, optional
@@ -254,6 +256,7 @@ def apply_device_impairments(
     np.ndarray
         complex64.
     """
+    _v.positive("sample_rate", sample_rate)
     x = np.asarray(iq, dtype=np.complex64)
     x = add_pa_nonlinearity(x, device.pa_coeffs)
     x = add_iq_imbalance(x, device.iq_gain_db, device.iq_phase_deg)

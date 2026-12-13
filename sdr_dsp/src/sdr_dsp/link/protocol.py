@@ -27,6 +27,11 @@ TYPE_NAK = 0x02
 # engine validates against it so a too-large window can't silently alias.
 SEQ_MOD_MAX = 256
 
+# A frame's length byte allows 255 payload bytes (framing.build_frame); the
+# protocol header above takes 2 of them, which leaves this many for one
+# message. Larger messages must be split by the application.
+MAX_MESSAGE_BYTES = 253
+
 _TYPE_NAMES = {TYPE_DATA: "DATA", TYPE_ACK: "ACK", TYPE_NAK: "NAK"}
 
 

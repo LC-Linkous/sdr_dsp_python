@@ -83,3 +83,13 @@ def byteslike(name: str, value: Any) -> bytes:
         return bytes(value)
     except TypeError:
         raise TypeError(f"{name} must be bytes-like, got {type(value).__name__}") from None
+
+
+def numeric(value: Any) -> np.ndarray:
+    """An array safe to do arithmetic on: integer and bool input is promoted
+    to float64. numpy keeps integer arithmetic in the input dtype, so int8
+    samples overflow silently in a correlation, and abs(int8(-128)) is -128."""
+    arr = np.asarray(value)
+    if arr.dtype.kind in "iub":
+        arr = arr.astype(np.float64)
+    return arr

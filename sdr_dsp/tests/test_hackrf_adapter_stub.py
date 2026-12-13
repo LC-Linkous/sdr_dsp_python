@@ -13,11 +13,11 @@ later sample having I and Q exchanged -- a capture whose power statistics look
 fine while its phase is garbage. hackrfpy < 1.1.1 does exactly that in
 ``PersistentReceiver.blocks()``.
 
-Whether the old code actually misbehaves on a given run depends on how the OS
-delivers pipe writes (macOS coalesced them in CI and the bug never fired), so
-the alignment assertion is SKIPPED, not xfailed, on the old hackrfpy: a
-timing-dependent bug trigger must not be a strict expectation. Once the dev
-group pins hackrfpy >= 1.1.1 the skip disappears and the assertion runs.
+The project requires hackrfpy >= 1.2.0, so the alignment assertion always
+runs in the dev environment. The version guard below only matters if someone
+installs an older hackrfpy by hand: whether the old code misbehaves on a given
+run depends on how the OS delivers pipe writes, so there it is SKIPPED, not
+xfailed -- a timing-dependent bug trigger must not be a strict expectation.
 """
 
 import os
@@ -98,13 +98,13 @@ needs_fixed_hackrfpy = pytest.mark.skipif(
 
 def test_adapter_satisfies_iqsource(stub_tools_dir, HackRFCapture):
     from sdr_dsp.sources.base import IQSource
-    src = HackRFCapture(100e6, 8e6, tools_dir=stub_tools_dir)
+    src = HackRFCapture(8e6, 100e6, tools_dir=stub_tools_dir)
     assert isinstance(src, IQSource)
     assert src.sample_rate == 8e6 and src.center_freq == 100e6
 
 
 def test_adapter_requires_context_manager(stub_tools_dir, HackRFCapture):
-    src = HackRFCapture(100e6, 8e6, tools_dir=stub_tools_dir)
+    src = HackRFCapture(8e6, 100e6, tools_dir=stub_tools_dir)
     with pytest.raises(RuntimeError):
         next(src.blocks())
     with pytest.raises(RuntimeError):
@@ -112,7 +112,7 @@ def test_adapter_requires_context_manager(stub_tools_dir, HackRFCapture):
 
 
 def test_adapter_read_is_exact_and_pair_aligned(stub_tools_dir, HackRFCapture):
-    with HackRFCapture(100e6, 8e6, tools_dir=stub_tools_dir) as src:
+    with HackRFCapture(8e6, 100e6, tools_dir=stub_tools_dir) as src:
         a = src.read(1000)
         b = src.read(70_000)
     assert len(a) == 1000 and len(b) == 70_000
@@ -124,7 +124,7 @@ def test_adapter_read_is_exact_and_pair_aligned(stub_tools_dir, HackRFCapture):
 def test_adapter_blocks_are_pair_aligned_across_odd_pipe_chunks(stub_tools_dir,
                                                                  HackRFCapture):
     got = []
-    with HackRFCapture(100e6, 8e6, tools_dir=stub_tools_dir) as src:
+    with HackRFCapture(8e6, 100e6, tools_dir=stub_tools_dir) as src:
         for blk in src.blocks():
             assert blk.dtype == np.complex64
             got.append(blk)
@@ -134,7 +134,7 @@ def test_adapter_blocks_are_pair_aligned_across_odd_pipe_chunks(stub_tools_dir,
 
 
 def test_adapter_capture_array_convenience(stub_tools_dir, HackRFCapture):
-    src = HackRFCapture(100e6, 8e6, tools_dir=stub_tools_dir)
+    src = HackRFCapture(8e6, 100e6, tools_dir=stub_tools_dir)
     x = src.capture_array(5000)
     assert len(x) == 5000
     _check_ramp(x)
@@ -146,9 +146,9 @@ def test_adapter_drives_a_streaming_pipeline(stub_tools_dir, HackRFCapture):
     from sdr_dsp import Pipeline
     from sdr_dsp.core import design_lowpass, fir_apply
     from sdr_dsp.stream import StreamingFIR
-    taps = design_lowpass(200e3, 2e6, num_taps=33)
+    taps = design_lowpass(2e6, 200e3, num_taps=33)
     seen = []
-    with HackRFCapture(100e6, 8e6, tools_dir=stub_tools_dir, block_size=4096) as src:
+    with HackRFCapture(8e6, 100e6, tools_dir=stub_tools_dir, block_size=4096) as src:
         class _Bounded:
             sample_rate, center_freq = src.sample_rate, src.center_freq
             def blocks(self):

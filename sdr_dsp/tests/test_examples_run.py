@@ -40,6 +40,7 @@ TIMEOUT = 120
 NEEDS_HARDWARE = {
     "hackrf_capture.py",       # adapter: tests/test_hackrf_adapter_stub.py
     "hackrf_sink.py",          # TX adapter: tests/test_tx_sink.py
+    "hackrf_probe.py",         # file-path probes: tests/test_probe.py
     "live_433_capture.py", "live_spectrum.py", "live_fm_listen.py",
     "collect_sample_data.py",  # tests/test_collect_sample_data.py
     "fm_band_explorer.py",     # interactive UI; tests/test_fm_band_explorer.py

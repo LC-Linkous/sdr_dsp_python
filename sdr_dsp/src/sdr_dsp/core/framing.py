@@ -28,7 +28,7 @@ from __future__ import annotations
 from typing import Any
 
 import numpy as np
-from ._validate import byteslike, positive_int
+from ._validate import bits as _bits, byteslike, positive_int
 
 # default sync word: a 16-bit pattern with good autocorrelation (low side-lobes)
 # so the correlator finds it cleanly. This is a Barker-like / well-known marker.
@@ -86,7 +86,7 @@ def build_frame(
     if len(payload) > 255:
         raise ValueError(f"payload exceeds 255 bytes ({len(payload)}); split across frames")
     preamble_bits = positive_int("preamble_bits", preamble_bits, minimum=0)
-    sync = DEFAULT_SYNC if sync is None else np.asarray(sync, dtype=np.uint8)
+    sync = DEFAULT_SYNC if sync is None else _bits("sync", sync)
 
     preamble = np.tile([1, 0], preamble_bits // 2 + 1)[:preamble_bits].astype(
         np.uint8)
@@ -135,7 +135,7 @@ def find_frames(
         raise ValueError("find_frames wants bits (0/1); got other values -- slice or "
                          "threshold first")
     bits = bits.astype(np.uint8)
-    sync = DEFAULT_SYNC if sync is None else np.asarray(sync, dtype=np.uint8)
+    sync = DEFAULT_SYNC if sync is None else _bits("sync", sync)
     slen = len(sync)
     n = len(bits)
     frames: list[dict[str, Any]] = []

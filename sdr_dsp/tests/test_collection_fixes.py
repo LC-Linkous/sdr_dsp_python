@@ -124,7 +124,7 @@ def test_repeated_bang_warnings_collapse_to_one():
     buf = io.StringIO()
     with redirect_stdout(buf):
         for _ in range(16):
-            with dedup_warnings():
+            with dedup_warnings(("hackrfpy",)):
                 print("[!] sample_rate=2e+06 is below the recommended 8e+06")
                 print("    probe lna=8 -> 70 counts")
     text = buf.getvalue()
@@ -135,7 +135,7 @@ def test_repeated_bang_warnings_collapse_to_one():
 def test_distinct_warnings_each_shown_once():
     buf = io.StringIO()
     with redirect_stdout(buf):
-        with dedup_warnings():
+        with dedup_warnings(("hackrfpy",)):
             print("[!] warning A")
             print("[!] warning B")
             print("[!] warning A")
@@ -148,7 +148,7 @@ def test_non_bang_lines_never_filtered():
     """Only [!]-prefixed lines dedupe; identical normal lines all pass."""
     buf = io.StringIO()
     with redirect_stdout(buf):
-        with dedup_warnings():
+        with dedup_warnings(("hackrfpy",)):
             print("same line")
             print("same line")
     assert buf.getvalue().count("same line") == 2
@@ -174,7 +174,7 @@ def test_logging_warnings_dedupe_through_bound_handler():
     #                             filter's level scoping is what's under test
     try:
         for _ in range(16):  # ~one probe each
-            with dedup_warnings():
+            with dedup_warnings(("hackrfpy",)):
                 log.warning("[!] sample_rate=2e+06 is below the recommended 8e+06")
                 log.info("probe lna=8 -> 70 counts")  # INFO must NOT dedupe
     finally:
@@ -190,6 +190,6 @@ def test_dedup_filter_removed_after_context():
     """dedup_warnings must not leave its filter attached to the logger."""
     log = logging.getLogger("hackrfpy")
     before = list(log.filters)
-    with dedup_warnings():
+    with dedup_warnings(("hackrfpy",)):
         pass
     assert list(log.filters) == before

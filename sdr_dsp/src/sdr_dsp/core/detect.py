@@ -12,6 +12,8 @@ from typing import Any, Literal
 
 import numpy as np
 
+from ._validate import numeric as _numeric
+
 
 def matched_filter(signal: Any, template: Any) -> np.ndarray:
     """Correlate a known template against a signal. OUR code.
@@ -25,8 +27,8 @@ def matched_filter(signal: Any, template: Any) -> np.ndarray:
     baseband is correlation with the conjugated template, which is exactly what
     np.correlate computes.)
     """
-    signal = np.asarray(signal)
-    template = np.asarray(template)
+    signal = _numeric(signal)
+    template = _numeric(template)
     if len(template) == 0 or len(template) > len(signal):
         raise ValueError("template must be non-empty and no longer than signal")
     corr = np.correlate(signal, template, mode="valid")
@@ -59,10 +61,11 @@ def correlate(
     result). This wrapper exists so that subtlety lives in ONE place. Returns
     the complex cross-correlation; take np.abs for a magnitude.
 
-    mode: "full", "same", or "valid" (as numpy).
+    mode: "full", "same", or "valid" (as numpy). Integer input is promoted to
+    float64 first, so int8/int16 samples cannot overflow.
     """
-    a = np.asarray(a)
-    b = np.asarray(b)
+    a = _numeric(a)
+    b = _numeric(b)
     return np.correlate(a, b, mode=mode)
 
 
@@ -73,8 +76,8 @@ def convolve(
 
     Unlike correlate, convolution does NOT conjugate -- it's the filtering
     operation. Provided alongside correlate so the distinction is explicit and
-    both are first-class.
+    both are first-class. Integer input is promoted to float64 first.
     """
-    a = np.asarray(a)
-    b = np.asarray(b)
+    a = _numeric(a)
+    b = _numeric(b)
     return np.convolve(a, b, mode=mode)

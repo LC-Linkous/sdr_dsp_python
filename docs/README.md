@@ -26,8 +26,7 @@ Start at the quickstart: [`../sdr_dsp/README.md`](../sdr_dsp/README.md)
 
 | File | Who it is for |
 |---|---|
-| [`TODO.md`](TODO.md) | Open work in priority order, plus known limitations. The LOG's deferrals live here. |
-| [`RELEASING.md`](RELEASING.md) | The maintainer, cutting a version: one-time PyPI setup, the per-release checklist, what is not part of a release. |
+| [`TODO.md`](TODO.md) | Open work in priority order, plus known limitations. |
 | [`LOG.md`](LOG.md) | The dated development log, newest first: what was tried, measured, and why. |
 | [`notes/`](notes/) | One-off investigation notes (currently the packet-capture converter note). |
 

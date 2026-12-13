@@ -56,7 +56,7 @@ def test_health_rejects_antialias_shaped_noise():
     With the old outer-edge reference this measured > +70 dB of "channel
     excess" and passed; the mid-band reference reads it flat.
     """
-    h = capture_health(_shaped_noise(int(FS * 0.5)), FS, channel_bw_hz=100e3)
+    h = capture_health(_shaped_noise(int(FS * 0.5)), FS, channel_bw_hz=200e3)
     assert not h["ok"], h
     assert h["channel_excess_db"] is not None
     assert h["channel_excess_db"] < 3.0, (
@@ -65,7 +65,7 @@ def test_health_rejects_antialias_shaped_noise():
 
 
 def test_health_still_accepts_a_real_station():
-    h = capture_health(_fm_station(int(FS * 0.5)), FS, channel_bw_hz=100e3)
+    h = capture_health(_fm_station(int(FS * 0.5)), FS, channel_bw_hz=200e3)
     assert h["ok"], h["reasons"]
     assert h["channel_excess_db"] > 10
 
@@ -212,7 +212,7 @@ def test_capture_health_verdict_for_each_failure():
         "clipping": capture_health(_clipped(), 2e6),
         "under_driven": capture_health(_wgn() * 0.002, 2e6),
         "stuck_dc": capture_health(_wgn() * 0.02 + 0.3, 2e6),
-        "no_carrier": capture_health(_wgn() * 0.1, 2e6, channel_bw_hz=50e3),
+        "no_carrier": capture_health(_wgn() * 0.1, 2e6, channel_bw_hz=100e3),
         "ok": capture_health(_wgn() * 0.1, 2e6),
     }
     for want, h in cases.items():
@@ -247,7 +247,7 @@ def test_capture_health_metrics_and_thresholds():
     assert h["verdict"] == "ok" and 0.05 < h["dc_ratio"] < 0.1
     assert capture_health(_wgn() * 0.1 + 0.01, 2e6, max_dc_ratio=0.05)["verdict"] == "stuck_dc"
     # a short capture with channel_bw_hz: spectral check "not computed", not failed
-    h = capture_health(_wgn(1000) * 0.1, 2e6, channel_bw_hz=50e3)
+    h = capture_health(_wgn(1000) * 0.1, 2e6, channel_bw_hz=100e3)
     assert h["channel_excess_db"] is None and h["verdict"] == "ok"
     # empty
     h = capture_health(np.zeros(0, dtype=np.complex64), 2e6)
@@ -267,7 +267,7 @@ def test_shipped_capture_health_matches_the_hackrfpy_report():
         pytest.skip("raw capture not downloaded (tools/fetch_sample_data.py)")
     report = json.loads((base / "fm_98.1MHz_8Msps.report.json").read_text())["iq"]
     iq, _ = load_iq(payload, count=4_000_000)
-    h = capture_health(iq, 8e6, channel_bw_hz=100e3)
+    h = capture_health(iq, 8e6, channel_bw_hz=200e3)
     assert h["verdict"] == "ok"
     assert h["clip_fraction"] == pytest.approx(report["clip_fraction"], abs=1e-4)
     assert h["dc_offset"] == pytest.approx(report["dc_offset"], abs=5e-4)

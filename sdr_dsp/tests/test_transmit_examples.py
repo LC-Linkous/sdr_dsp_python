@@ -90,7 +90,7 @@ def test_hackrf_sink_seam_is_guarded():
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
 
-    sink = mod.HackRFSink(tx.DEFAULT_CENTER_HZ, tx.FS)
+    sink = mod.HackRFSink(tx.FS, tx.DEFAULT_CENTER_HZ)
     assert isinstance(sink, TXSink)
     assert sink.armed is False
     with pytest.raises(RuntimeError):

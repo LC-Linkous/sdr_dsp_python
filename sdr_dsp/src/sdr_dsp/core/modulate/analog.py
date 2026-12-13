@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import Any
 
 import numpy as np
+from .. import _validate as _v
 
 
 def fm_modulate(message: Any, sample_rate: float, deviation_hz: float) -> np.ndarray:
@@ -20,11 +21,12 @@ def fm_modulate(message: Any, sample_rate: float, deviation_hz: float) -> np.nda
     the deviation. fm_demod recovers it by differentiating the phase.
 
     message:      real-valued message, expected roughly in [-1, 1].
-    deviation_hz: peak frequency deviation (must match the demod's deviation_hz).
     sample_rate:  sample rate in Hz.
+    deviation_hz: peak frequency deviation (must match the demod's deviation_hz).
 
     Returns unit-magnitude complex64 IQ (FM is constant-envelope).
     """
+    _v.positive("sample_rate", sample_rate)
     m = np.asarray(message, dtype=np.float64)
     # phase is 2*pi*deviation * integral(message) / fs
     phase = 2 * np.pi * deviation_hz * np.cumsum(m) / float(sample_rate)

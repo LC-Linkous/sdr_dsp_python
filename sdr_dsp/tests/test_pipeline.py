@@ -20,7 +20,7 @@ def test_pipeline_matches_manual():
     # a pipeline must produce exactly what calling the functions by hand does
     fs = 1_000_000
     iq = _fm_signal(fs)
-    taps = design_lowpass(100e3, fs, num_taps=101)
+    taps = design_lowpass(fs, 100e3, num_taps=101)
     src = ArraySource(iq, fs, block_size=len(iq))   # one block
     pipe = (Pipeline(src)
             .add(lambda b: fir_apply(b, taps), "filter")
@@ -69,7 +69,7 @@ def test_sink_receives_results():
 def test_profile_reports_stages():
     fs = 1_000_000
     iq = _fm_signal(fs)
-    taps = design_lowpass(100e3, fs, num_taps=51)
+    taps = design_lowpass(fs, 100e3, num_taps=51)
     pipe = (Pipeline(ArraySource(iq, fs, block_size=20_000))
             .add(lambda b: fir_apply(b, taps), "filter"))
     _, stats = pipe.run(profile=True)
@@ -123,7 +123,7 @@ def test_flush_threads_tail_through_later_stages_and_taps():
     from sdr_dsp.stream import StreamingResampler, StreamingFIR
     from sdr_dsp.core import resample_poly
     iq = _noise()
-    taps = design_lowpass(50e3, 1e6, num_taps=31)
+    taps = design_lowpass(1e6, 50e3, num_taps=31)
     seen = []
     pipe = (Pipeline(ArraySource(iq, 1e6, block_size=4096))
             .add(StreamingResampler(1, 2), "r2")

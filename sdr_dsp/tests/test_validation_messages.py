@@ -12,14 +12,14 @@ from sdr_dsp.core import (nask_slice, fsk_demod_nlevel, dsss_despread, cw_decode
                           crc16, power_dbm, get_window, snr_db, AGC, edges)
 
 IQ = np.exp(2j * np.pi * 0.01 * np.arange(4096)).astype(np.complex64)
-TAPS = S.design_lowpass(50e3, 1e6, num_taps=31)
+TAPS = S.design_lowpass(1e6, 50e3, num_taps=31)
 
 CASES = [
     # (callable, exception, text that must appear in the message)
-    (lambda: S.design_lowpass(1e3, 1e6, num_taps=0), ValueError, "num_taps"),
-    (lambda: S.design_lowpass(1e3, 1e6, window="foo"), ValueError, "window"),
-    (lambda: S.design_lowpass(1e3, -1e6), ValueError, "sample_rate"),
-    (lambda: S.design_bandpass(5e3, 1e3, 1e6), ValueError, "low_hz"),
+    (lambda: S.design_lowpass(1e6, 1e3, num_taps=0), ValueError, "num_taps"),
+    (lambda: S.design_lowpass(1e6, 1e3, window="foo"), ValueError, "window"),
+    (lambda: S.design_lowpass(-1e6, 1e3), ValueError, "sample_rate"),
+    (lambda: S.design_bandpass(1e6, 5e3, 1e3), ValueError, "low_hz"),
     (lambda: S.decimate(IQ, 0), ValueError, "factor"),
     (lambda: S.interpolate(IQ, -2), ValueError, "factor"),
     (lambda: S.resample_poly(IQ, 2.5, 1), ValueError, "up"),
@@ -43,7 +43,7 @@ CASES = [
     (lambda: S.bpsk_modulate([0, 2, 1]), ValueError, "bits"),
     (lambda: S.qpsk_modulate([1, 0, 1]), ValueError, "even number of bits"),
     (lambda: S.ook_modulate([1, 0], 0), ValueError, "samples_per_symbol"),
-    (lambda: S.fsk_modulate([1, 0], 0.5, 1e3, 1e6), TypeError, "samples_per_symbol"),
+    (lambda: S.fsk_modulate([1, 0], 1e6, 0.5, 1e3), TypeError, "samples_per_symbol"),
     (lambda: upsample([1, -1], 0), ValueError, "sps"),
     (lambda: slice_to_symbols([1, 0, 1], 0), ValueError, "samples_per_symbol"),
     (lambda: sample_symbols([1, 0, 1], 2.5), TypeError, "samples_per_symbol"),
@@ -86,6 +86,6 @@ def test_none_means_auto_everywhere():
     # fsk_demod joins ook_slice / find_bursts: None is "decide from the data";
     # the old "auto" string is still accepted
     from sdr_dsp.core import fsk_modulate, fsk_demod
-    x = fsk_modulate([1, 0, 1, 1, 0, 0, 1, 0], 20, 50e3, 1e6)
+    x = fsk_modulate([1, 0, 1, 1, 0, 0, 1, 0], 1e6, 20, 50e3)
     np.testing.assert_array_equal(fsk_demod(x, 1e6, threshold_hz=None),
                                   fsk_demod(x, 1e6, threshold_hz="auto"))

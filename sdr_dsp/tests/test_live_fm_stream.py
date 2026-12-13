@@ -169,7 +169,7 @@ def test_runs_faster_than_real_time():
 
 def test_decimation_keeps_the_channel_inside_nyquist():
     chain = lfl.FMStream()
-    assert lfl.CHANNEL_BW < chain.inter_fs / 2, (
+    assert lfl.CHANNEL_BW / 2 < chain.inter_fs / 2, (
         "the channel filter passes energy above the decimated Nyquist rate, "
         "which will alias into the audio")
     assert lfl.BLOCK_SAMPLES % lfl.DECIMATION == 0, (

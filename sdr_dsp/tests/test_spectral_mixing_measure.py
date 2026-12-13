@@ -202,7 +202,7 @@ def test_occupied_bandwidth_is_position_independent_and_narrow_for_a_tone():
     assert measure.occupied_bandwidth(tone, fs) < 6 * fs / 1024        # a few bins
     rng = np.random.default_rng(0)
     from sdr_dsp.core import fm_modulate, frequency_shift, fir_apply, design_lowpass
-    msg = fir_apply(rng.standard_normal(len(t)), design_lowpass(15e3, fs))
+    msg = fir_apply(rng.standard_normal(len(t)), design_lowpass(fs, 15e3))
     fm = fm_modulate(msg / np.abs(msg).max(), deviation_hz=75e3, sample_rate=fs)
     at_dc = measure.occupied_bandwidth(fm, fs)
     shifted = measure.occupied_bandwidth(frequency_shift(fm, fs, 300e3), fs)

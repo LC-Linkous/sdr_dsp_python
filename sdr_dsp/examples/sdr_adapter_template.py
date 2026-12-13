@@ -125,7 +125,7 @@ class TemplateSDRSource:
 class TemplateSDRSink:
     """A TXSink for a new SDR. Guarded: transmit() refuses unless armed."""
 
-    def __init__(self, center_freq, sample_rate, *, armed=False, device=None):
+    def __init__(self, sample_rate, center_freq, *, armed=False, device=None):
         self.center_freq = float(center_freq)
         self.sample_rate = float(sample_rate)
         self.armed = bool(armed)
@@ -152,7 +152,7 @@ def demo():
     print(f"[*] {src.__class__.__name__} satisfies IQSource: "
           f"{isinstance(src, IQSource)}")
     print(f"[*] TemplateSDRSink satisfies TXSink: "
-          f"{isinstance(TemplateSDRSink(fc, fs), TXSink)}")
+          f"{isinstance(TemplateSDRSink(fs, fc), TXSink)}")
 
     # Run the ACTUAL library DSP over the adapter's output -- no core changes.
     iq = src.read(200_000)

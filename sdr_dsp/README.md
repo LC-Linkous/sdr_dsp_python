@@ -17,8 +17,6 @@ versus in software only, see the Status section of the
 
 The library itself depends on **numpy + scipy only**; it installs and runs
 with no SDR hardware or device library. The extras are for the example scripts.
-(Until the first PyPI release is cut, install from a clone -- see the uv
-section below; the `pip install` lines are what that release will look like.)
 
 ```bash
 pip install sdr-dsp                      # core
@@ -57,7 +55,7 @@ fs = meta["global"]["core:sample_rate"]
 # station brought back to 0 Hz in software. This capture is centered, so the
 # offset is 0; see docs/DC_SPIKE.md for the recipe.
 iq = tune_to_baseband(iq, offset_hz=0.0, sample_rate=fs)
-audio = fm_demod(fir_apply(iq, design_lowpass(100e3, fs)),
+audio = fm_demod(fir_apply(iq, design_lowpass(fs, 100e3)),
                  deviation_hz=75e3, sample_rate=fs)
 ```
 

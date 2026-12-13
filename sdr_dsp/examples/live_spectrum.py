@@ -52,7 +52,7 @@ def main():
 
     print(f"[*] live @ {fc/1e6:g} MHz; close the window to stop")
     try:
-        with HackRFCapture(fc, fs, lna=args.lna, vga=args.vga,
+        with HackRFCapture(fs, fc, lna=args.lna, vga=args.vga,
                            block_size=args.nfft * 16) as src:
             init = False
             for iq in src.blocks():

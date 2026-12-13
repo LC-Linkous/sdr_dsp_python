@@ -55,7 +55,7 @@ def main():
 
     sps = 50
     ook_rec = ook_slice(ook_envelope(ook_modulate(bits, sps)))[::sps][:len(bits)]
-    fsk_rec = fsk_demod(fsk_modulate(bits, sps, 50e3, fs), fs)[sps//2::sps][:len(bits)]
+    fsk_rec = fsk_demod(fsk_modulate(bits, fs, sps, 50e3), fs)[sps//2::sps][:len(bits)]
     bpsk_rec, _ = bpsk_demod(bpsk_modulate(bits, 1))
     qpsk_rec, _ = qpsk_demod(qpsk_modulate(bits, 1))
 

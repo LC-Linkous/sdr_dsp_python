@@ -85,7 +85,7 @@ def main():
 
     # health check runs after tuning, so it inspects the channel we'll demod
     if not args.no_check:
-        health = capture_health(iq, fs, channel_bw_hz=args.audio_bw)
+        health = capture_health(iq, fs, channel_bw_hz=2 * args.audio_bw)
         pilot_db = fm_pilot_excess_db(iq, fs)
         if health["ok"]:
             print(f"[*] capture peaks at ~{health['adc_counts']:.0f} of 128 "
@@ -105,7 +105,7 @@ def main():
             print("    with --tune <offset_hz>.")
 
     # 3. lowpass to the FM channel (~200 kHz wide; we keep audio-bw each side)
-    taps = design_lowpass(args.audio_bw, fs, num_taps=CHANNEL_TAPS)
+    taps = design_lowpass(fs, args.audio_bw, num_taps=CHANNEL_TAPS)
     iq = fir_apply(iq, taps)
     print(f"[*] filtered to +/-{args.audio_bw/1e3:g} kHz channel")
 
@@ -172,7 +172,7 @@ def main():
     up, down = int(AUDIO_RATE) // g, int(demod_rate) // g
     print(f"[*] resampling {demod_rate/1e3:g} kHz -> {AUDIO_RATE/1e3:g} kHz "
           f"(up={up}, down={down})")
-    audio_lp = design_lowpass(15_000, AUDIO_RATE, num_taps=101)
+    audio_lp = design_lowpass(AUDIO_RATE, 15_000, num_taps=101)
     settle = int(AUDIO_SETTLE_S * AUDIO_RATE)
     out_channels = []
     for chan in channels:

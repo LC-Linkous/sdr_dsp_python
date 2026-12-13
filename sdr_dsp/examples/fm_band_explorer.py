@@ -40,7 +40,7 @@ BAND_MAX_HZ = 108.0e6     # in most of the rest of the world: 87.5 - 108
 START_HZ = 98.5e6         # where the tuner starts
 
 SAMPLE_RATE = 2_000_000   # span of the live narrowband panel
-CHANNEL_BW = 100_000      # half-width of one FM channel
+CHANNEL_BW = 200_000      # full width of one FM channel
 LNA_DB, VGA_DB = 16, 20   # starting gain; adjustable in the window
 TOOLS_DIR = None          # path to hackrf-tools if not on PATH
 
@@ -58,7 +58,6 @@ import sys
 import numpy as np
 
 from sdr_dsp.core import psd, capture_health
-from sdr_dsp.sources.probe import probe_capture
 
 
 # ---------------------------------------------------------------------------
@@ -178,6 +177,8 @@ class Radio:
 
     def snapshot(self, freq, rate, n, lna, vga):
         """A short IQ capture at one frequency."""
+        # examples/hackrf_probe.py, imported on use like the other HackRF adapters
+        from hackrf_probe import hackrf_probe_capture
         if self.simulate:
             t = np.arange(n) / rate
             rng = np.random.default_rng(int(freq) % 1000)
@@ -193,8 +194,8 @@ class Radio:
         # path has been observed to corrupt phase on Windows while power
         # stats stay healthy (see sources/probe.py). The snapshot feeds
         # capture_health and the spectrum, so it has to be the trusted path.
-        return probe_capture(self._h, freq, rate, n, lna=lna, vga=vga,
-                             amp=False)
+        return hackrf_probe_capture(self._h, rate, freq, n, lna=lna, vga=vga,
+                                    amp=False)
 
 
 # ---------------------------------------------------------------------------
@@ -227,7 +228,7 @@ def run_ui(radio, start_hz):
     ax_chan.set_xlabel("offset from tuned frequency (kHz)")
     ax_chan.set_ylabel("dB")
     ax_chan.grid(alpha=0.3)
-    for edge in (-CHANNEL_BW / 1e3, CHANNEL_BW / 1e3):
+    for edge in (-CHANNEL_BW / 2e3, CHANNEL_BW / 2e3):
         ax_chan.axvline(edge, color="gray", ls="--", lw=0.8)
 
     readout = fig.text(0.08, 0.035, "", family="monospace", fontsize=9)

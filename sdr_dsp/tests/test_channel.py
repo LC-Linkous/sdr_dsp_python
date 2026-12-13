@@ -117,7 +117,7 @@ def test_packet_survives_clean_channel():
     fs = 1e6
     sps = 20
     frame = build_frame(b"CQ DE SDR")
-    iq = fsk_modulate(frame, sps, 50e3, fs)
+    iq = fsk_modulate(frame, fs, sps, 50e3)
     rx = apply_channel(iq, sample_rate=fs, snr_db=30, seed=1)
     bits = fsk_demod(rx, fs)[sps // 2::sps][:len(frame)]
     found = find_frames(np.asarray(bits, dtype=np.uint8))
@@ -135,7 +135,7 @@ def test_packet_lost_or_flagged_at_low_snr():
     sps = 20
     expected = b"CQ DE SDR"
     frame = build_frame(expected)
-    iq = fsk_modulate(frame, sps, 50e3, fs)
+    iq = fsk_modulate(frame, fs, sps, 50e3)
     # 12 dB: the sync word survives often enough to be found, the payload
     # rarely does -- the regime where a weak CRC would let garbage through.
     # (At 0 dB nothing is ever found, so there is nothing to check.)

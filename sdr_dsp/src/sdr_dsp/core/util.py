@@ -53,6 +53,8 @@ def normalize(iq: Any, mode: str = "peak", target: float = 1.0) -> np.ndarray:
     Returns a new array (does not modify the input). A zero/empty signal is
     returned unchanged (nothing sensible to scale to).
     """
+    if mode not in ("peak", "rms", "none"):
+        raise ValueError(f"mode must be one of 'peak', 'rms', 'none', got {mode!r}")
     iq = np.asarray(iq)
     if np.iscomplexobj(iq):
         iq = iq.astype(np.complex64, copy=False)      # library IQ dtype
@@ -63,10 +65,8 @@ def normalize(iq: Any, mode: str = "peak", target: float = 1.0) -> np.ndarray:
     mag = np.abs(iq)
     if mode == "peak":
         ref = float(mag.max())
-    elif mode == "rms":
-        ref = float(np.sqrt(np.mean(mag ** 2)))
     else:
-        raise ValueError(f"unknown normalize mode: {mode!r}")
+        ref = float(np.sqrt(np.mean(mag ** 2)))
     if ref == 0.0:
         return iq
     return (iq * (target / ref)).astype(iq.dtype)

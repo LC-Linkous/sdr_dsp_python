@@ -69,7 +69,7 @@ def _demod_ook(iq):
 
 
 def _mod_fsk(bits):
-    return fsk_modulate(bits, SPS, DEVIATION_HZ, FS, pad_symbols=PAD)
+    return fsk_modulate(bits, FS, SPS, DEVIATION_HZ, pad_symbols=PAD)
 
 
 def _demod_fsk(iq):
@@ -173,7 +173,7 @@ def wire_to_hackrf(payload, schemes):
 
     print("[*] driving examples/hackrf_sink.py:HackRFSink (guarded, not armed)\n")
     for name in schemes:
-        sink = mod.HackRFSink(DEFAULT_CENTER_HZ, FS)      # safe: armed=False
+        sink = mod.HackRFSink(FS, DEFAULT_CENTER_HZ)      # safe: armed=False
         print(f"    {name.upper():5} satisfies TXSink protocol: "
               f"{isinstance(sink, TXSink)}")
         try:

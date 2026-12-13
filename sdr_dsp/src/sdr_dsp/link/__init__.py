@@ -8,14 +8,14 @@ for real radio (Phase E). run_link() is the convenience entry point.
 
 from .arq import ARQ
 from .protocol import (TYPE_DATA, TYPE_ACK, TYPE_NAK, type_name,
-                       pack_payload, unpack_payload)
+                       pack_payload, unpack_payload, MAX_MESSAGE_BYTES)
 from .drivers import (EventLog, run_sim, run_link, replay, LiveLink,
                       perfect_transport, make_channel_transport)
 
 __all__ = [
     "ARQ",
     "TYPE_DATA", "TYPE_ACK", "TYPE_NAK", "type_name",
-    "pack_payload", "unpack_payload",
+    "pack_payload", "unpack_payload", "MAX_MESSAGE_BYTES",
     "EventLog", "run_sim", "run_link", "replay", "LiveLink",
     "perfect_transport", "make_channel_transport",
 ]

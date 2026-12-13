@@ -10,6 +10,7 @@ from typing import Any
 
 import numpy as np
 from .._validate import bits as _bits, positive, positive_int
+from .. import _validate as _v
 
 
 def edges(bits: Any) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -44,6 +45,7 @@ def estimate_symbol_rate(bits: Any, sample_rate: float, min_run: int = 2) -> tup
     outliers while still finding the shortest real symbol. Raise min_run if your
     capture is very noisy; lower it (to 1) only for pristine synthetic data.
     """
+    _v.positive("sample_rate", sample_rate)
     _, run_lengths, _ = edges(bits)
     # ignore the leading/trailing idle runs (often huge)
     interior = run_lengths[1:-1] if len(run_lengths) > 2 else run_lengths

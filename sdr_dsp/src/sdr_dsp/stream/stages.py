@@ -18,7 +18,7 @@ float precision). They are plain callables, so they drop straight into a
     chain = (Pipeline(source)
              .add(StreamingFIR(taps), "channel")
              .add(StreamingDecimator(8), "decimate")
-             .add(StreamingFMDemod(75e3, fs / 8), "fm_demod")
+             .add(StreamingFMDemod(fs / 8, 75e3), "fm_demod")
              .add(StreamingResampler(48_000, int(fs / 8)), "audio"))
 
 Every stage has ``reset()`` (forget history, e.g. on retune). The stages that
@@ -35,7 +35,8 @@ from math import gcd
 
 import numpy as np
 
-from ..core.filters import fir_apply
+from ..core._validate import positive
+from ..core.filters import fir_apply, _real_taps
 from ..core.demod.phase import instantaneous_frequency
 from ..core.resample import resample_poly, _antialias_taps
 from ..core.spectral import psd
@@ -47,6 +48,7 @@ __all__ = [
     "StreamingFMDemod",
     "StreamingResampler",
     "StreamingDeemphasis",
+    "StreamingPSD",
 ]
 
 
@@ -67,12 +69,14 @@ class StreamingFIR:
     concatenated stream: the previous block's last ``len(taps) - 1`` samples
     are prepended, filtered, and discarded, which is exactly the history a
     causal FIR has at that point.
+
+    Delay: causal, like ``fir_apply`` -- (len(taps) - 1) / 2 samples for a
+    linear-phase filter. It is not compensated (a block-by-block filter
+    cannot see the future); account for it downstream if alignment matters.
     """
 
     def __init__(self, taps: np.ndarray) -> None:
-        self.taps = np.asarray(taps, dtype=np.float64)
-        if self.taps.ndim != 1 or self.taps.size == 0:
-            raise ValueError("taps must be a non-empty 1-D array")
+        self.taps = _real_taps(taps)
         self._tail: np.ndarray | None = None
 
     def reset(self) -> None:
@@ -145,9 +149,9 @@ class StreamingMixer:
     ``frequency_shift`` on the whole record.
     """
 
-    def __init__(self, shift_hz: float, sample_rate: float) -> None:
+    def __init__(self, sample_rate: float, shift_hz: float) -> None:
         self.shift_hz = float(shift_hz)
-        self.sample_rate = float(sample_rate)
+        self.sample_rate = positive("sample_rate", sample_rate)
         self._n0 = 0
 
     def reset(self) -> None:
@@ -159,10 +163,9 @@ class StreamingMixer:
         n = block.size
         if n == 0:
             return block
-        # keep the phase argument bounded: the LO is periodic in fs/shift
-        # samples (when that ratio is rational) and in any case exp() of a
-        # huge argument loses precision, so reduce the index modulo the
-        # period where one exists.
+        # the phase is computed in float64 from the absolute sample index and
+        # reduced modulo 2*pi before exp(), so precision does not degrade as
+        # the stream gets long
         idx = np.arange(self._n0, self._n0 + n, dtype=np.float64)
         phase = 2.0 * np.pi * self.shift_hz * idx / self.sample_rate
         lo = np.exp(1j * np.mod(phase, 2.0 * np.pi)).astype(np.complex64)
@@ -185,9 +188,16 @@ class StreamingFMDemod:
 
     def __init__(
         self,
-        deviation_hz: float | None = None,
         sample_rate: float | None = None,
+        deviation_hz: float | None = None,
     ) -> None:
+        if (deviation_hz is None) != (sample_rate is None):
+            raise ValueError(
+                "StreamingFMDemod: pass BOTH deviation_hz and sample_rate (scaled "
+                "output) or NEITHER (raw radians/sample)")
+        if deviation_hz is not None:
+            positive("deviation_hz", deviation_hz)
+            positive("sample_rate", sample_rate)
         self.deviation_hz = deviation_hz
         self.sample_rate = sample_rate
         self._prev: np.ndarray | None = None
@@ -335,6 +345,9 @@ class StreamingDeemphasis:
 
     def __call__(self, block: np.ndarray) -> np.ndarray:
         from scipy.signal import lfilter
+        if np.iscomplexobj(block):
+            raise TypeError("StreamingDeemphasis expects real audio (the output "
+                            "of a demodulator), got complex input")
         block = np.asarray(block, dtype=np.float64)
         if block.size == 0:
             return block

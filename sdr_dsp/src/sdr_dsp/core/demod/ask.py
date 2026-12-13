@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 import numpy as np
-from .._validate import positive_int
+from .._validate import numeric as _numeric, positive_int
 
 
 def ook_envelope(iq: Any) -> np.ndarray:
@@ -14,7 +14,7 @@ def ook_envelope(iq: Any) -> np.ndarray:
     Returns |iq| (no DC block -- OOK threshold detection wants the absolute
     level). Feed to ``ook_slice`` to recover bits.
     """
-    return np.abs(np.asarray(iq)).astype(np.float64)
+    return np.abs(_numeric(iq)).astype(np.float64)
 
 
 def ook_slice(envelope: Any, threshold: float | None = None) -> np.ndarray:

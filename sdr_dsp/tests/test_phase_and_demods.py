@@ -61,7 +61,7 @@ def test_fsk_auto_threshold_is_power_weighted():
     from sdr_dsp.core import fsk_modulate
     fs, sps = 1e6, 20
     bits = np.array([1, 1, 1, 0] * 50, dtype=np.uint8)
-    burst = fsk_modulate(bits, sps, 50e3, fs)
+    burst = fsk_modulate(bits, fs, sps, 50e3)
     t_pad = np.arange(3 * len(burst)) / fs
     pad = (1e-3 * np.exp(-2j * np.pi * 150e3 * t_pad)).astype(np.complex64)
     sig = np.concatenate([pad, burst, pad])

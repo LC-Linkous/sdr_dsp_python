@@ -42,7 +42,7 @@ import pytest
 
 from sdr_dsp.core import (capture_health, fm_pilot_excess_db, design_lowpass,
                           psd)
-from sdr_dsp.sources.probe import probe_capture
+from hackrf_probe import hackrf_probe_capture   # examples/ (on sys.path via conftest)
 from sdr_dsp.stream import StreamingFIR, StreamingDecimator, StreamingFMDemod
 
 pytestmark = pytest.mark.hardware
@@ -82,7 +82,7 @@ def HackRFCapture():
 def live_iq(radio, HackRFCapture):
     """One second of IQ from the adapter's blocks() -- the pipe path."""
     got, have = [], 0
-    with HackRFCapture(FREQ, RATE, lna=LNA, vga=VGA, amp=AMP) as src:
+    with HackRFCapture(RATE, FREQ, lna=LNA, vga=VGA, amp=AMP) as src:
         assert src.sample_rate == RATE and src.center_freq == FREQ
         for blk in src.blocks():
             got.append(blk)
@@ -94,9 +94,9 @@ def live_iq(radio, HackRFCapture):
 
 @pytest.fixture(scope="module")
 def file_iq(radio):
-    """The same second via the file path (sources/probe.py), the trusted one."""
-    return probe_capture(radio, FREQ, RATE, int(SECONDS * RATE),
-                         lna=LNA, vga=VGA, amp=AMP)
+    """The same second via the file path (examples/hackrf_probe.py), the trusted one."""
+    return hackrf_probe_capture(radio, RATE, FREQ, int(SECONDS * RATE),
+                                lna=LNA, vga=VGA, amp=AMP)
 
 
 def test_board_detected(radio):
@@ -126,9 +126,9 @@ def test_station_has_a_stereo_pilot(file_iq):
 
 def test_streaming_chain_recovers_broadcast_audio(live_iq):
     dec = 8                                 # 2 Msps -> 250 kHz
-    taps = design_lowpass(CHANNEL_BW / 2, RATE, num_taps=201)
+    taps = design_lowpass(RATE, CHANNEL_BW / 2, num_taps=201)
     fir, decim, demod = StreamingFIR(taps), StreamingDecimator(dec), \
-        StreamingFMDemod(75e3, RATE / dec)
+        StreamingFMDemod(RATE / dec, 75e3)
     audio = np.concatenate([demod(decim(fir(b)))
                             for b in np.array_split(live_iq, 16)])
     assert len(audio) > 0 and np.all(np.isfinite(audio))

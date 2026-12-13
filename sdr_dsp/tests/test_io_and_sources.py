@@ -26,10 +26,9 @@ def test_load_ci8_capture(tmp_path):
     rng = np.random.default_rng(0)
     ci8 = rng.integers(-128, 128, 4000, dtype=np.int8)
     ci8.tofile(tmp_path / "cap.iq")
-    json.dump(
+    (tmp_path / "cap.sigmf-meta").write_text(json.dumps(
         {"global": {"core:datatype": "ci8", "core:sample_rate": 2_000_000.0},
-         "captures": [{"core:frequency": 96_900_000.0}]},
-        open(tmp_path / "cap.sigmf-meta", "w"))
+         "captures": [{"core:frequency": 96_900_000.0}]}))
     iq, meta = load_iq(tmp_path / "cap.iq")
     assert iq.dtype == np.complex64
     assert len(iq) == 2000
@@ -83,9 +82,9 @@ def test_load_unknown_datatype_errors(tmp_path):
     import json
     import pytest
     np.zeros(100, dtype=np.int8).tofile(tmp_path / "bad.iq")
-    json.dump({"global": {"core:datatype": "not_a_real_type",
-                          "core:sample_rate": 1e6}, "captures": [{}]},
-              open(tmp_path / "bad.sigmf-meta", "w"))
+    (tmp_path / "bad.sigmf-meta").write_text(json.dumps(
+        {"global": {"core:datatype": "not_a_real_type",
+                    "core:sample_rate": 1e6}, "captures": [{}]}))
     with pytest.raises(ValueError):
         load_iq(tmp_path / "bad.iq")
 

@@ -12,6 +12,7 @@ import numpy as np
 
 from .spectral import psd
 from ._validate import pair
+from . import _validate as _v
 
 
 def power_dbfs(iq: Any) -> float:
@@ -29,17 +30,31 @@ def snr_db(iq: Any, sample_rate: float, signal_band_hz: Any, nfft: int = 1024) -
 
     signal_band_hz: (low, high) frequency range (relative to center) holding
                     the signal. Everything else in the spectrum is treated as
-                    noise. A coarse but useful estimate.
+                    noise, assumed white.
+
+    The result uses the same definition as ``add_noise``: total signal power
+    over total noise power across the whole sampled bandwidth. The noise
+    density is measured out of band; the signal power is the in-band power
+    less the noise lying under it. So ``snr_db(add_noise(x, s), ...)`` reads
+    about ``s`` when signal_band_hz covers the signal. Returns ``-inf`` when
+    the band holds no power above the noise floor. A coarse but useful
+    estimate: it is only as good as the white-noise assumption and the band
+    you give it.
     """
+    _v.positive("sample_rate", sample_rate)
     freqs, psd_db = psd(iq, sample_rate, nfft=nfft, window="hann")
     psd_lin = 10.0 ** (psd_db / 10.0)
+    silent = not np.any(iq)       # all zeros: psd() only shows its log floor
     lo, hi = pair("signal_band_hz", signal_band_hz)
     in_band = (freqs >= lo) & (freqs <= hi)
     if not in_band.any() or in_band.all():
         raise ValueError("signal_band must cover part (not all) of the span")
-    sig_p = float(np.mean(psd_lin[in_band]))
-    noise_p = float(np.mean(psd_lin[~in_band]))
-    return 10.0 * np.log10(sig_p / (noise_p + 1e-20))
+    noise_density = float(np.mean(psd_lin[~in_band]))           # per bin
+    sig_p = float(np.sum(psd_lin[in_band])) - noise_density * int(in_band.sum())
+    noise_p = noise_density * len(psd_lin)
+    if silent or sig_p <= 0.0:
+        return float("-inf")
+    return float(10.0 * np.log10(sig_p / (noise_p + 1e-20)))
 
 
 # Machine-readable verdicts, worst first. The first failing check in this
@@ -93,10 +108,11 @@ def capture_health(
         converter can produce.
 
     ``channel_excess_db``
-        Power inside ``channel_bw_hz`` of DC, relative to the outer 20% of the
-        span. A real carrier is a hump standing above its surroundings; a
-        flat spectrum means nothing is there. Skipped when channel_bw_hz is
-        None or the capture is too short to average.
+        Power inside the channel -- ``channel_bw_hz`` wide, centred on DC --
+        relative to the noise floor in a band beside it. A real carrier is a
+        hump standing above its surroundings; a flat spectrum means nothing
+        is there. Skipped when channel_bw_hz is None or the capture is too
+        short to average.
 
     ``dc_ratio``
         |mean| of the complex samples over the rms of what is left after the
@@ -110,8 +126,10 @@ def capture_health(
     Args:
         iq:          complex samples normalized to +/-1 (as sources return).
         sample_rate: Hz, used to place the channel band.
-        channel_bw_hz:  half-width in Hz of the channel of interest. None skips
-                     the spectral check.
+        channel_bw_hz:  FULL width in Hz of the channel of interest, centred
+                     on 0 Hz (200e3 for a broadcast FM station) -- the same
+                     meaning as in ``channelize``. None skips the spectral
+                     check.
         adc_bits:    converter width; 8 for HackRF's ci8. Counts scale is
                  2**(adc_bits-1) = 128, matching the loader's /128
                  normalization, so a full-scale sample reads as +/-128.
@@ -135,6 +153,7 @@ def capture_health(
     will be reported as absent, which is the right answer for "can I demod
     this directly" and the wrong one for "is there anything here at all."
     """
+    _v.positive("sample_rate", sample_rate)
     iq = np.asarray(iq)
     full_scale = float(2 ** (adc_bits - 1))
     reasons: list[str] = []
@@ -208,8 +227,9 @@ def capture_health(
             # reference robust to an adjacent station landing in the annulus,
             # and averaging happens in linear power (a dB-domain mean is a
             # geometric mean, biased low for spiky spectra).
-            in_band = np.abs(freqs) <= channel_bw_hz
-            ref_band = ((np.abs(freqs) >= 1.5 * channel_bw_hz)
+            half_bw = float(channel_bw_hz) / 2.0
+            in_band = np.abs(freqs) <= half_bw
+            ref_band = ((np.abs(freqs) >= 1.5 * half_bw)
                         & (np.abs(freqs) <= 0.35 * sample_rate))
             if in_band.any() and ref_band.any():
                 excess = float(
@@ -262,6 +282,7 @@ def fm_pilot_excess_db(
 
     OUR code.
     """
+    _v.positive("sample_rate", sample_rate)
     iq = np.asarray(iq)
     if sample_rate <= 2.5 * pilot_hz or iq.size < 4 * nfft + 1:
         return None
@@ -271,7 +292,7 @@ def fm_pilot_excess_db(
     decim = max(1, int(sample_rate // 480_000))
     if decim > 1:
         from .filters import design_lowpass, fir_apply
-        taps = design_lowpass(120_000.0, sample_rate,
+        taps = design_lowpass(sample_rate, 120_000.0,
                               num_taps=8 * decim + 1)
         iq = fir_apply(iq, taps)[::decim]
         sample_rate = sample_rate / decim
@@ -317,6 +338,7 @@ def occupied_bandwidth(
     Returns the bandwidth in Hz, quantized to the PSD's bin spacing
     (sample_rate / nfft). Raises ValueError for fraction outside (0, 1].
     """
+    _v.positive("sample_rate", sample_rate)
     if not 0.0 < fraction <= 1.0:
         raise ValueError(f"fraction must be in (0, 1], got {fraction!r}")
     if len(np.asarray(iq)) < nfft:
@@ -325,7 +347,9 @@ def occupied_bandwidth(
     freqs, psd_db = psd(iq, sample_rate, nfft=nfft, window="hann")
     p = 10.0 ** (psd_db / 10.0)
     total = float(np.sum(p))
-    if total <= 0:
+    if total <= 0 or not np.any(iq):
+        # an all-zero record has no power to occupy any bandwidth (psd()
+        # floors its output, so `total` alone never reads zero)
         return 0.0
     cum = np.cumsum(p) / total
     tail = (1.0 - fraction) / 2.0
@@ -370,7 +394,9 @@ def find_bursts(
     sample_rate is given, also accepts/returns nothing different -- indices are
     always in samples (convert to time yourself: start/sample_rate).
     """
-    env = np.abs(np.asarray(iq))
+    if sample_rate is not None:
+        _v.positive("sample_rate", sample_rate)
+    env = np.abs(_v.numeric(iq))    # int8 input: abs(-128) must not stay -128
     if len(env) == 0:
         return []
     if threshold is None:
@@ -413,7 +439,10 @@ def estimate_cfo(iq: Any, sample_rate: float, nfft: int | None = None) -> float:
     correct). Returns the offset in Hz.
 
     For a clean single-carrier signal this is just the FFT peak. For modulated
-    signals it estimates the spectral centroid of the strongest region.
+    signals it estimates the spectral centroid of the strongest region. The
+    whole input is used: the power spectrum is averaged over consecutive
+    nfft-sample segments (default nfft: 8192, or the input length if shorter),
+    so a carrier that appears late in a capture is still found.
 
     NOT for FSK. An FSK burst's strongest components are the mark/space tones
     at +/-deviation_hz, so this returns roughly +/-deviation, NOT the carrier
@@ -423,12 +452,20 @@ def estimate_cfo(iq: Any, sample_rate: float, nfft: int | None = None) -> float:
     amplitude-weighted mean of the instantaneous frequency, which IS the
     offset when mark/space time is roughly balanced.
     """
+    _v.positive("sample_rate", sample_rate)
     iq = np.asarray(iq, dtype=np.complex64)
     if len(iq) == 0:
         return 0.0
     if nfft is None:
         nfft = min(len(iq), 8192)
-    spec = np.abs(np.fft.fftshift(np.fft.fft(iq[:nfft], nfft)))
+    nfft = _v.positive_int("nfft", nfft)
+    n_seg = len(iq) // nfft
+    if n_seg <= 1:
+        spec = np.abs(np.fft.fft(iq[:nfft], nfft)) ** 2
+    else:
+        segs = iq[:n_seg * nfft].reshape(n_seg, nfft)
+        spec = np.mean(np.abs(np.fft.fft(segs, axis=1)) ** 2, axis=0)
+    spec = np.fft.fftshift(spec)
     freqs = np.fft.fftshift(np.fft.fftfreq(nfft, 1.0 / sample_rate))
     return float(freqs[int(np.argmax(spec))])
 
@@ -437,7 +474,7 @@ def estimate_fm_cfo(
     iq: Any,
     sample_rate: float,
     *,
-    channel_bw_hz: float = 100_000.0,
+    channel_bw_hz: float = 200_000.0,
     trim_hz: float | None = None,
 ) -> float | None:
     """Estimate a broadcast-FM capture's carrier frequency offset, in Hz.
@@ -467,14 +504,17 @@ def estimate_fm_cfo(
     number, because the mean of noise is not a carrier offset.
 
     Args:
-        channel_bw_hz: FM channel half-not-needed; used only to size the click
-            trim. Broadcast FM is ~100 kHz half-bandwidth of program content.
+        channel_bw_hz: FULL width of the FM channel in Hz (200 kHz for
+            broadcast FM: ~100 kHz either side of the carrier) -- the same
+            meaning as in ``channelize`` and ``capture_health``. Used for the
+            minimum-rate check and to size the click trim; the channel filter
+            itself is fixed for broadcast FM.
         trim_hz: discriminator "clicks" (phase wraps in deep fades / low SNR)
             are impulsive outliers that bias a plain mean. Samples whose
             demodulated frequency exceeds trim_hz in magnitude are dropped
-            before averaging. Default 1.5 * channel_bw_hz keeps the full +/-75 kHz
+            before averaging. Default 0.75 * channel_bw_hz keeps the full +/-75 kHz
             deviation swing while rejecting the near-+/-Nyquist click spikes.
-            Pass None to disable trimming.
+            Pass 0 to disable trimming.
 
     Returns the offset in Hz (positive = the signal sits above the tuned
     center), or None when the capture is too short or the rate too low to
@@ -482,8 +522,9 @@ def estimate_fm_cfo(
 
     OUR code.
     """
+    _v.positive("sample_rate", sample_rate)
     iq = np.asarray(iq, dtype=np.complex64)
-    if sample_rate <= 4.0 * channel_bw_hz or iq.size < 4096:
+    if sample_rate <= 2.0 * channel_bw_hz or iq.size < 4096:
         return None
     # Channelize to the FM channel, mirroring fm_pilot_excess_db: lowpass and
     # decimate to ~500 kSps before discriminating so out-of-channel energy
@@ -491,7 +532,7 @@ def estimate_fm_cfo(
     decim = max(1, int(sample_rate // 480_000))
     if decim > 1:
         from .filters import design_lowpass, fir_apply
-        taps = design_lowpass(120_000.0, sample_rate, num_taps=8 * decim + 1)
+        taps = design_lowpass(sample_rate, 120_000.0, num_taps=8 * decim + 1)
         iq = fir_apply(iq, taps)[::decim]
         sample_rate = sample_rate / decim
     if iq.size < 2:
@@ -499,7 +540,7 @@ def estimate_fm_cfo(
     # phase discriminator -> instantaneous frequency in Hz
     inst_hz = (np.angle(iq[1:] * np.conj(iq[:-1])).astype(np.float64)
                * sample_rate / (2.0 * np.pi))
-    trim = 1.5 * float(channel_bw_hz) if trim_hz is None else float(trim_hz)
+    trim = 0.75 * float(channel_bw_hz) if trim_hz is None else float(trim_hz)
     if trim > 0:
         keep = np.abs(inst_hz) <= trim
         if keep.any():
@@ -516,7 +557,7 @@ def correct_fm_cfo(
 
     If ``cfo_hz`` is None it is measured with ``estimate_fm_cfo`` (any keyword
     arguments are forwarded to it). The correction is a frequency shift by
-    ``-cfo_hz`` -- ``frequency_shift(iq, -cfo_hz, sample_rate)`` -- which brings
+    ``-cfo_hz`` -- ``frequency_shift(iq, sample_rate, -cfo_hz)`` -- which brings
     the carrier back to center. Estimating and correcting are separated on
     purpose (``estimate_fm_cfo`` never mutates data), and this is the
     convenience that does both in one call for the common case.
@@ -525,6 +566,7 @@ def correct_fm_cfo(
     the caller. When the offset cannot be estimated (capture too short or rate
     too low), returns the input unchanged with ``cfo_hz = 0.0``.
     """
+    _v.positive("sample_rate", sample_rate)
     if cfo_hz is None:
         cfo_hz = estimate_fm_cfo(iq, sample_rate, **kwargs)
     if cfo_hz is None:

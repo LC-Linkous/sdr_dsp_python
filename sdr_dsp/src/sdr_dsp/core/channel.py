@@ -23,6 +23,7 @@ from __future__ import annotations
 from typing import Any
 
 import numpy as np
+from . import _validate as _v
 
 
 def add_noise(
@@ -71,6 +72,7 @@ def add_cfo(iq: Any, sample_rate: float, cfo_hz: float) -> np.ndarray:
     imposes when the TX and RX oscillators differ. Recoverable on the RX side by
     carrier recovery, or measurable with estimate_cfo.
     """
+    _v.positive("sample_rate", sample_rate)
     iq = np.asarray(iq, dtype=np.complex64)
     n = len(iq)
     if n == 0:
@@ -84,9 +86,20 @@ def add_delay(iq: Any, delay_samples: int) -> np.ndarray:
 
     Models propagation delay / a late frame start. The output is the same length
     as the input (the tail is truncated); negative delay advances. OUR code.
+
+    delay_samples must be a whole number: a fractional delay needs an
+    interpolating filter, which this does not do, and is refused rather than
+    truncated.
     """
     iq = np.asarray(iq, dtype=np.complex64)
-    d = int(delay_samples)
+    try:
+        d = int(delay_samples)
+        whole = d == delay_samples
+    except (TypeError, ValueError):
+        whole = False
+    if not whole:
+        raise ValueError(f"delay_samples must be a whole number of samples, "
+                         f"got {delay_samples!r}")
     if d == 0 or len(iq) == 0:
         return iq
     if d > 0:
@@ -124,6 +137,8 @@ def apply_channel(
     the chain: modulate -> build_frame -> apply_channel -> demod -> find_frames,
     to test how the link holds up before any hardware.
     """
+    if sample_rate is not None:
+        _v.positive("sample_rate", sample_rate)
     iq = np.asarray(iq, dtype=np.complex64)
     if len(iq) == 0:
         return iq

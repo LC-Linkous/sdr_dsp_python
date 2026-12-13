@@ -31,7 +31,7 @@ def modulate(bits, scheme, sps, fs):
     if scheme == "ook":
         return ook_modulate(bits, sps)
     if scheme == "fsk":
-        return fsk_modulate(bits, sps, 50e3, fs)
+        return fsk_modulate(bits, fs, sps, 50e3)
     return bpsk_modulate(bits, 1)
 
 def demodulate(iq, scheme, sps, fs, nbits):

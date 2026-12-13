@@ -242,7 +242,7 @@ def test_fingerprint_separates_devices_across_channels():
         # Heavy AWGN is deliberately light here: it corrupts the E[r^2] statistic
         # the imbalance estimators read. Noise-robustness is a separate axis;
         # this test isolates channel *geometry*, which a fingerprint must survive.
-        sig = apply_device_impairments(base, device, fs, carrier, seed=channel_seed)
+        sig = apply_device_impairments(base, fs, device, carrier, seed=channel_seed)
         crng = np.random.default_rng(channel_seed)
         cfo = crng.uniform(-500, 500)
         rot = np.exp(1j * crng.uniform(0, 2 * np.pi))

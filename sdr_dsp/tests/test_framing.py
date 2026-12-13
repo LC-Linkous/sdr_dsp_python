@@ -133,7 +133,7 @@ def test_full_chain_through_modulation(scheme):
         iq = ook_modulate(frame_bits, sps)
         rec = ook_slice(ook_envelope(iq))[::sps][:len(frame_bits)]
     elif scheme == "fsk":
-        iq = fsk_modulate(frame_bits, sps, 50e3, 1e6)
+        iq = fsk_modulate(frame_bits, 1e6, sps, 50e3)
         rec = fsk_demod(iq, 1e6)[sps // 2::sps][:len(frame_bits)]
     else:  # bpsk
         iq = bpsk_modulate(frame_bits, 1)

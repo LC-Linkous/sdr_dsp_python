@@ -83,8 +83,10 @@ class LoopbackSink:
         return np.zeros(0, dtype=np.complex64)
 
     def transmit(self, iq: np.ndarray) -> None:
-        """Append the IQ to the in-memory buffer (no radio)."""
-        self._chunks.append(np.asarray(iq, dtype=np.complex64))
+        """Append a copy of the IQ to the in-memory buffer (no radio)."""
+        # a copy, not a reference: a caller that reuses its buffer for the
+        # next transmit must not rewrite what was already "sent"
+        self._chunks.append(np.array(iq, dtype=np.complex64))
         self.transmit_count += 1
 
     def clear(self) -> None:

@@ -32,13 +32,13 @@ class HackRFCapture:
         from hackrf_capture import HackRFCapture
         from sdr_dsp.core import psd
 
-        with HackRFCapture(100e6, 2e6) as src:
+        with HackRFCapture(2e6, 100e6) as src:
             for block in src.blocks():
                 freqs, p = psd(block, src.sample_rate, center_freq=src.center_freq)
                 ...
     """
 
-    def __init__(self, center_freq, sample_rate, *, lna=32, vga=28, amp=False,
+    def __init__(self, sample_rate, center_freq, *, lna=32, vga=28, amp=False,
                  block_size=262144, tools_dir=None):
         # lna/vga default to 32/28, the collection defaults hackrfpy 1.1.0
         # moved to after its old 16/20 produced captures spanning only a few
@@ -64,6 +64,9 @@ class HackRFCapture:
         self._rx = None
 
     def __enter__(self):
+        if self._rx is not None:
+            raise RuntimeError("HackRFCapture is already open; it cannot be "
+                               "entered twice")
         self._rx = self._h.open_receiver(
             self.center_freq, self.sample_rate,
             lna=self._lna, vga=self._vga, amp=self._amp,
@@ -90,7 +93,11 @@ class HackRFCapture:
     def capture_array(self, n_samples):
         """Convenience: grab a fixed number of samples without a context block.
 
-        Opens the receiver, reads n_samples, closes. Returns complex64.
+        Opens the receiver, reads n_samples, closes. Returns complex64. Inside
+        an open ``with`` block it reads from the receiver that is already
+        open (opening a second one would orphan the first process).
         """
+        if self._rx is not None:
+            return self._rx.read(int(n_samples))
         with self:
             return self._rx.read(int(n_samples))

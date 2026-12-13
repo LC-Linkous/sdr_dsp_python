@@ -104,7 +104,7 @@ Yield the array in consecutive ``block_size`` slices (last may be short).
 
 #### `read(self, n_samples: 'int') -> 'np.ndarray'`
 
-Return the whole array (or the first n_samples).
+Return the first n_samples of the array (all of it if it is shorter).
 
 | Parameter | Type | Default |
 |---|---|---|
@@ -346,7 +346,7 @@ Build declaratively and run:
 
     pipe = (Pipeline(source)
             .add(StreamingFIR(taps), "filter")
-            .add(StreamingFMDemod(75000, fs), "demod")
+            .add(StreamingFMDemod(fs, 75000), "demod")
             .tap(lambda b: meter.update(b)))      # live peek, flow unchanged
     audio = pipe.run()                            # or run(sink=write_audio)
 
@@ -427,6 +427,14 @@ any tail is delivered like a final block, so a Pipeline run produces
 the same sample count as the whole-record function. Stopping early via
 ``max_blocks`` does NOT flush: the stream was cut, not ended.
 
+Exactly ``max_blocks`` blocks are pulled from the source -- the limit
+is checked before asking for the next block, so nothing is taken from
+a live source and thrown away, and a second ``run`` carries on with
+the very next block. It follows that a finite source holding exactly
+``max_blocks`` blocks counts as cut (the run cannot know it was the
+end without pulling one more) and is not flushed; call ``flush()``
+yourself if you know the stream is over.
+
 Returns the result list (or None if a sink was given); if profile,
 returns (results_or_None, PipelineStats).
 
@@ -499,6 +507,10 @@ Delay the signal by an integer number of samples (zero-pad the front).
 Models propagation delay / a late frame start. The output is the same length
 as the input (the tail is truncated); negative delay advances. OUR code.
 
+delay_samples must be a whole number: a fractional delay needs an
+interpolating filter, which this does not do, and is refused rather than
+truncated.
+
 
 **Parameters:**
 
@@ -550,7 +562,8 @@ decay avoids pumping on noise. Both rates are in (0, 1]; larger = faster.
 
 mode:     "rms" tracks average power (smoother; good for analog/voice),
           "peak" tracks the running peak (twitchier; better anti-clipping).
-target:   the level the loop steers the signal toward.
+target:   the level the loop steers the signal toward (> 0): the rms
+          amplitude in "rms" mode, the peak amplitude in "peak" mode.
 attack:   tracking rate when the measured level is ABOVE target (gain down).
 decay:    tracking rate when the measured level is BELOW target (gain up).
 max_gain: optional ceiling on the gain (None = no ceiling; see the module
@@ -804,13 +817,23 @@ unit-rate symbols -- these numbers are pinned by tests/test_sync.py:
 
 
 
-### `channelize(iq: 'Any', sample_rate: 'float', offset_hz: 'float', channel_bw_hz: 'float', decim: 'int | None' = None) -> 'tuple[np.ndarray, float]'`
+### `channelize(iq: 'Any', sample_rate: 'float', offset_hz: 'float', channel_bw_hz: 'float', decim: 'int | None' = None, compensate_delay: 'bool' = True) -> 'tuple[np.ndarray, float]'`
 
 Extract the single channel at offset_hz with bandwidth channel_bw_hz. OUR code.
+
+channel_bw_hz is the FULL width of the channel (the filter keeps
++/- channel_bw_hz / 2 around offset_hz), as everywhere in the library.
 
 tune -> lowpass -> decimate. Returns (channel_iq, new_sample_rate). decim
 defaults to the largest integer that keeps the channel comfortably inside
 the new Nyquist (new rate >= ~2.5x the channel bandwidth).
+
+Delay: compensated by default -- output sample m is input time
+m * decim, so the channel lines up with the capture it came from (and with
+annotations, burst indices, or another channel extracted the same way).
+With compensate_delay=False both stages are causal, as a real-time chain
+would produce them: the channel filter (201 taps) delays by 100 input
+samples and the decimator by a further 10 output samples.
 
 Use this when you want one specific channel at an arbitrary offset/width.
 For splitting the whole band into a uniform grid, use channelize_bank.
@@ -825,13 +848,14 @@ For splitting the whole band into a uniform grid, use channelize_bank.
 | `offset_hz` | `float` | *required* |
 | `channel_bw_hz` | `float` | *required* |
 | `decim` | `int | None` | `None` |
+| `compensate_delay` | `bool` | `True` |
 
 
 **Returns:** `tuple[np.ndarray, float]`
 
 
 
-### `channelize_bank(iq: 'Any', sample_rate: 'float', n_channels: 'int', decim: 'int | None' = None, taps_per_channel: 'int' = 12) -> 'tuple[np.ndarray, float, np.ndarray]'`
+### `channelize_bank(iq: 'Any', sample_rate: 'float', n_channels: 'int', decim: 'int | None' = None, taps_per_channel: 'int' = 12, compensate_delay: 'bool' = True) -> 'tuple[np.ndarray, float, np.ndarray]'`
 
 Split the band into n_channels equal channels via a polyphase filterbank.
 
@@ -864,6 +888,25 @@ The prototype is a lowpass with cutoff at the channel half-width; taps_per_chann
 sets its length (N * taps_per_channel taps total) -- more = sharper channel
 edges, more compute.
 
+Delay (compensate_delay):
+    True (default) -> the prototype's group delay is removed: output
+        frame m of every channel is input time m * decim, there are
+        ceil(len(iq) / decim) frames, and row k equals "mix the input
+        down by center_freqs[k], filter with the prototype centred,
+        keep every decim-th sample" -- the same convention as
+        ``channelize`` and ``decimate``, so the two can be compared or
+        mixed sample for sample. (The prototype has an even number of
+        taps, so "centred" carries the half-sample offset
+        ``fir_apply_centered`` has for an even-length filter.)
+    False -> the causal bank, as a streaming implementation produces it:
+        frame m is referenced to input sample m * decim + N - 1 (the
+        last sample of the m-th input block when decim = N), the content
+        is later than that reference by the prototype's group delay,
+        (N * taps_per_channel - 1) / 2 input samples, there are
+        (len(iq) - N) // decim + 1 frames, and each channel carries a
+        fixed phase offset (the constant part of the mixer phase is
+        dropped).
+
 
 **Parameters:**
 
@@ -874,6 +917,7 @@ edges, more compute.
 | `n_channels` | `int` | *required* |
 | `decim` | `int | None` | `None` |
 | `taps_per_channel` | `int` | `12` |
+| `compensate_delay` | `bool` | `True` |
 
 
 **Returns:** `tuple[np.ndarray, float, np.ndarray]`
@@ -902,7 +946,9 @@ frequency this reference was captured at. Example:
     dbm = cal.power_dbm(capture, at_frequency_hz=433.92e6)
 
 Returns a Calibration. The measurement should be on a steady reference tone;
-a noisy or fluctuating source gives a noisy offset.
+a noisy or fluctuating source gives a noisy offset. Raises ValueError if
+the reference capture is empty or all zeros: there is no power to compare
+against, and the "offset" would be infinite or meaningless.
 
 
 **Parameters:**
@@ -927,7 +973,7 @@ Convolution of two signals. OUR code (thin, for a uniform API).
 
 Unlike correlate, convolution does NOT conjugate -- it's the filtering
 operation. Provided alongside correlate so the distinction is explicit and
-both are first-class.
+both are first-class. Integer input is promoted to float64 first.
 
 
 **Parameters:**
@@ -949,7 +995,7 @@ Remove a broadcast-FM carrier frequency offset. OUR code.
 
 If ``cfo_hz`` is None it is measured with ``estimate_fm_cfo`` (any keyword
 arguments are forwarded to it). The correction is a frequency shift by
-``-cfo_hz`` -- ``frequency_shift(iq, -cfo_hz, sample_rate)`` -- which brings
+``-cfo_hz`` -- ``frequency_shift(iq, sample_rate, -cfo_hz)`` -- which brings
 the carrier back to center. Estimating and correcting are separated on
 purpose (``estimate_fm_cfo`` never mutates data), and this is the
 convenience that does both in one call for the common case.
@@ -982,7 +1028,8 @@ well-known footgun (conjugating it yourself double-conjugates and breaks the
 result). This wrapper exists so that subtlety lives in ONE place. Returns
 the complex cross-correlation; take np.abs for a magnitude.
 
-mode: "full", "same", or "valid" (as numpy).
+mode: "full", "same", or "valid" (as numpy). Integer input is promoted to
+float64 first, so int8/int16 samples cannot overflow.
 
 
 **Parameters:**
@@ -1073,9 +1120,13 @@ differential product (sign gives the bit, magnitude gives confidence).
 
 
 
-### `decimate(iq: 'Any', factor: 'int', half_len: 'int' = 10) -> 'np.ndarray'`
+### `decimate(iq: 'Any', factor: 'int', half_len: 'int' = 10, compensate_delay: 'bool' = True) -> 'np.ndarray'`
 
 Lowpass then keep every ``factor``-th sample. OUR code (via resample).
+
+Delay: compensated by default -- output sample m is input time
+m * factor. With compensate_delay=False the output is the causal
+filter's, later by half_len output samples (see resample_poly).
 
 
 **Parameters:**
@@ -1085,6 +1136,7 @@ Lowpass then keep every ``factor``-th sample. OUR code (via resample).
 | `iq` | `Any` | *required* |
 | `factor` | `int` | *required* |
 | `half_len` | `int` | `10` |
+| `compensate_delay` | `bool` | `True` |
 
 
 **Returns:** `np.ndarray`
@@ -1118,18 +1170,18 @@ blocks.
 
 
 
-### `design_bandpass(low_hz: 'float', high_hz: 'float', sample_rate: 'float', num_taps: 'int' = 101, window: 'Any' = 'hamming') -> 'np.ndarray'`
+### `design_bandpass(sample_rate: 'float', low_hz: 'float', high_hz: 'float', num_taps: 'int' = 101, window: 'Any' = 'hamming') -> 'np.ndarray'`
 
-Design a bandpass FIR. Returns tap coefficients.
+Design a bandpass FIR passing low_hz..high_hz. Returns tap coefficients.
 
 
 **Parameters:**
 
 | Parameter | Type | Default |
 |---|---|---|
+| `sample_rate` | `float` | *required* |
 | `low_hz` | `float` | *required* |
 | `high_hz` | `float` | *required* |
-| `sample_rate` | `float` | *required* |
 | `num_taps` | `int` | `101` |
 | `window` | `Any` | `'hamming'` |
 
@@ -1138,7 +1190,7 @@ Design a bandpass FIR. Returns tap coefficients.
 
 
 
-### `design_highpass(cutoff_hz: 'float', sample_rate: 'float', num_taps: 'int' = 101, window: 'Any' = 'hamming') -> 'np.ndarray'`
+### `design_highpass(sample_rate: 'float', cutoff_hz: 'float', num_taps: 'int' = 101, window: 'Any' = 'hamming') -> 'np.ndarray'`
 
 Design a highpass FIR. Returns tap coefficients.
 
@@ -1147,8 +1199,8 @@ Design a highpass FIR. Returns tap coefficients.
 
 | Parameter | Type | Default |
 |---|---|---|
-| `cutoff_hz` | `float` | *required* |
 | `sample_rate` | `float` | *required* |
+| `cutoff_hz` | `float` | *required* |
 | `num_taps` | `int` | `101` |
 | `window` | `Any` | `'hamming'` |
 
@@ -1157,12 +1209,13 @@ Design a highpass FIR. Returns tap coefficients.
 
 
 
-### `design_lowpass(cutoff_hz: 'float', sample_rate: 'float', num_taps: 'int' = 101, window: 'Any' = 'hamming') -> 'np.ndarray'`
+### `design_lowpass(sample_rate: 'float', cutoff_hz: 'float', num_taps: 'int' = 101, window: 'Any' = 'hamming') -> 'np.ndarray'`
 
 Design a lowpass FIR. Returns tap coefficients (numpy array).
 
+sample_rate: Hz. First, as everywhere in the library: the sample rate
+             comes before any frequency argument.
 cutoff_hz:   passband edge in Hz.
-sample_rate: Hz.
 num_taps:    filter length (odd recommended for a linear-phase Type-I FIR).
 
 
@@ -1170,8 +1223,8 @@ num_taps:    filter length (odd recommended for a linear-phase Type-I FIR).
 
 | Parameter | Type | Default |
 |---|---|---|
-| `cutoff_hz` | `float` | *required* |
 | `sample_rate` | `float` | *required* |
+| `cutoff_hz` | `float` | *required* |
 | `num_taps` | `int` | `101` |
 | `window` | `Any` | `'hamming'` |
 
@@ -1314,7 +1367,10 @@ pass the result to frequency_shift / tune_to_baseband if you want to
 correct). Returns the offset in Hz.
 
 For a clean single-carrier signal this is just the FFT peak. For modulated
-signals it estimates the spectral centroid of the strongest region.
+signals it estimates the spectral centroid of the strongest region. The
+whole input is used: the power spectrum is averaged over consecutive
+nfft-sample segments (default nfft: 8192, or the input length if shorter),
+so a carrier that appears late in a capture is still found.
 
 NOT for FSK. An FSK burst's strongest components are the mark/space tones
 at +/-deviation_hz, so this returns roughly +/-deviation, NOT the carrier
@@ -1338,7 +1394,7 @@ offset when mark/space time is roughly balanced.
 
 
 
-### `estimate_fm_cfo(iq: 'Any', sample_rate: 'float', *, channel_bw_hz: 'float' = 100000.0, trim_hz: 'float | None' = None) -> 'float | None'`
+### `estimate_fm_cfo(iq: 'Any', sample_rate: 'float', *, channel_bw_hz: 'float' = 200000.0, trim_hz: 'float | None' = None) -> 'float | None'`
 
 Estimate a broadcast-FM capture's carrier frequency offset, in Hz.
 
@@ -1367,14 +1423,17 @@ station is actually there with ``fm_pilot_excess_db`` before trusting this
 number, because the mean of noise is not a carrier offset.
 
 Args:
-    channel_bw_hz: FM channel half-not-needed; used only to size the click
-        trim. Broadcast FM is ~100 kHz half-bandwidth of program content.
+    channel_bw_hz: FULL width of the FM channel in Hz (200 kHz for
+        broadcast FM: ~100 kHz either side of the carrier) -- the same
+        meaning as in ``channelize`` and ``capture_health``. Used for the
+        minimum-rate check and to size the click trim; the channel filter
+        itself is fixed for broadcast FM.
     trim_hz: discriminator "clicks" (phase wraps in deep fades / low SNR)
         are impulsive outliers that bias a plain mean. Samples whose
         demodulated frequency exceeds trim_hz in magnitude are dropped
-        before averaging. Default 1.5 * channel_bw_hz keeps the full +/-75 kHz
+        before averaging. Default 0.75 * channel_bw_hz keeps the full +/-75 kHz
         deviation swing while rejecting the near-+/-Nyquist click spikes.
-        Pass None to disable trimming.
+        Pass 0 to disable trimming.
 
 Returns the offset in Hz (positive = the signal sits above the tuned
 center), or None when the capture is too short or the rate too low to
@@ -1389,7 +1448,7 @@ OUR code.
 |---|---|---|
 | `iq` | `Any` | *required* |
 | `sample_rate` | `float` | *required* |
-| `channel_bw_hz` | `float` | `100000.0` |
+| `channel_bw_hz` | `float` | `200000.0` |
 | `trim_hz` | `float | None` | `None` |
 
 
@@ -1546,6 +1605,13 @@ complex IQ is filtered as a whole (numpy.convolve handles complex).
 Returns an array the same length as ``iq`` (the causal 'full' convolution
 truncated to the first len(iq) samples -- matching lfilter's output).
 
+Delay: NOT compensated. This is the causal filter, so a linear-phase FIR
+delays the signal by (len(taps) - 1) / 2 samples and the last that many
+samples of the response fall off the end. Use ``fir_apply_centered`` for
+output time-aligned with the input. (Two functions rather than a flag,
+because the causal form is the one a streaming chain can reproduce:
+``StreamingFIR`` matches this function, not the centered one.)
+
 
 **Parameters:**
 
@@ -1565,7 +1631,11 @@ Apply an FIR with the group delay removed (zero-phase alignment).
 
 A linear-phase FIR of length L delays the signal by (L-1)/2 samples. For
 analysis where you want the output time-aligned with the input, this
-returns the 'same'-mode convolution (centered), trimming the delay.
+returns the centered part of the convolution, trimming the delay.
+
+The output always has exactly len(iq) samples. (numpy's mode="same"
+returns max(len(iq), len(taps)) samples, so an input shorter than the
+filter would come back longer than it went in.)
 
 
 **Parameters:**
@@ -1618,8 +1688,8 @@ frequency: the IQ phase is the running integral of the message, scaled by
 the deviation. fm_demod recovers it by differentiating the phase.
 
 message:      real-valued message, expected roughly in [-1, 1].
-deviation_hz: peak frequency deviation (must match the demod's deviation_hz).
 sample_rate:  sample rate in Hz.
+deviation_hz: peak frequency deviation (must match the demod's deviation_hz).
 
 Returns unit-magnitude complex64 IQ (FM is constant-envelope).
 
@@ -1645,12 +1715,15 @@ The input is the MPX baseband -- the real output of ``fm_demod`` at the
 composite rate (>= ~120 kHz so the 38 kHz subcarrier survives), BEFORE
 de-emphasis and audio resampling. Broadcast FM stereo carries:
 
-    composite = (L+R)  +  (L-R)*cos(2*w_p*t)  +  pilot*cos(w_p*t)  [+ RDS]
+    composite = (L+R)  +  (L-R)*sin(2*w_p*t)  +  pilot*sin(w_p*t)  [+ RDS]
 
 where w_p is the 19 kHz pilot. (L+R) is the mono sum at baseband (0-15
 kHz); (L-R) is a DSB-SC subcarrier centered at 38 kHz -- exactly twice the
 pilot, and phase-locked to it, which is the whole point of transmitting
-the pilot. Decoding:
+the pilot. The phase relationship is fixed by the broadcast standard
+(47 CFR 73.322, ITU-R BS.450): the subcarrier crosses zero going positive
+at every zero crossing of the pilot, i.e. sin(2wt) against sin(wt).
+Decoding:
 
   1. Bandpass the pilot at 19 kHz.
   2. Double its phase to synthesize a UNIT-amplitude 38 kHz reference
@@ -1659,7 +1732,7 @@ the pilot. Decoding:
      Phase-locking is what makes the coherent detection below work; a
      free-running 38 kHz oscillator would drift and scramble L-R.
   3. Coherent-detect the subcarrier: multiply the composite by the 38 kHz
-     reference and lowpass to the audio band. 2 * <mpx * cos(2wt)>
+     reference and lowpass to the audio band. 2 * <mpx * sin(2wt)>
      recovers (L-R).
   4. Lowpass the composite directly for (L+R).
   5. Matrix: L = ((L+R) + (L-R)) / 2, R = ((L+R) - (L-R)) / 2.
@@ -1822,7 +1895,7 @@ Returns per-sample symbol indices 0..n_levels-1.
 
 
 
-### `fsk_modulate(bits: 'Any', samples_per_symbol: 'int', deviation_hz: 'float', sample_rate: 'float', pad_symbols: 'int' = 0) -> 'np.ndarray'`
+### `fsk_modulate(bits: 'Any', sample_rate: 'float', samples_per_symbol: 'int', deviation_hz: 'float', pad_symbols: 'int' = 0) -> 'np.ndarray'`
 
 Binary FSK: bit selects one of two frequencies. Inverse of fsk_demod.
 
@@ -1832,9 +1905,9 @@ which keeps the spectrum clean). fsk_demod recovers bits from the
 instantaneous frequency's sign.
 
 bits:               sequence of 0/1.
+sample_rate:        sample rate in Hz.
 samples_per_symbol: samples per bit.
 deviation_hz:       frequency shift magnitude (match the demod's threshold).
-sample_rate:        sample rate in Hz.
 pad_symbols:        symbols of silence appended to EACH end of the burst
                     (default 0: exact legacy output). The first/last
                     symbols of an unpadded burst sit flush against the
@@ -1853,9 +1926,9 @@ constant-envelope); the pad regions are silence.
 | Parameter | Type | Default |
 |---|---|---|
 | `bits` | `Any` | *required* |
+| `sample_rate` | `float` | *required* |
 | `samples_per_symbol` | `int` | *required* |
 | `deviation_hz` | `float` | *required* |
-| `sample_rate` | `float` | *required* |
 | `pad_symbols` | `int` | `0` |
 
 
@@ -1909,9 +1982,13 @@ measuring frequency as its slope).
 
 
 
-### `interpolate(iq: 'Any', factor: 'int', half_len: 'int' = 10) -> 'np.ndarray'`
+### `interpolate(iq: 'Any', factor: 'int', half_len: 'int' = 10, compensate_delay: 'bool' = True) -> 'np.ndarray'`
 
 Upsample by ``factor`` with interpolation filtering. OUR code.
+
+Delay: compensated by default -- output sample m * factor is input
+sample m. With compensate_delay=False the output is the causal filter's,
+later by half_len input samples (see resample_poly).
 
 
 **Parameters:**
@@ -1921,6 +1998,7 @@ Upsample by ``factor`` with interpolation filtering. OUR code.
 | `iq` | `Any` | *required* |
 | `factor` | `int` | *required* |
 | `half_len` | `int` | `10` |
+| `compensate_delay` | `bool` | `True` |
 
 
 **Returns:** `np.ndarray`
@@ -2266,7 +2344,7 @@ input AND a known amplitude scale (QAM decisions depend on absolute level,
 unlike PSK). Recover first, then normalize:
 
     corr = carrier_recovery(iq, method="costas", order=4)
-    syms = symbol_sym(corr, sps)
+    syms = symbol_sync(corr, sps)
     bits, pts = qam16_demod(syms)   # normalize=True scales by RMS
 
 The 16 points sit on a 4x4 grid at I,Q in {-3,-1,+1,+3} (scaled). Each axis
@@ -2385,7 +2463,7 @@ is never near your signal in the first place. See docs/DC_SPIKE.md.
 
 
 
-### `resample_poly(iq: 'Any', up: 'int', down: 'int', half_len: 'int' = 10, window: 'str' = 'hamming') -> 'np.ndarray'`
+### `resample_poly(iq: 'Any', up: 'int', down: 'int', half_len: 'int' = 10, window: 'str' = 'hamming', compensate_delay: 'bool' = True) -> 'np.ndarray'`
 
 Rational resample by up/down. OUR implementation (polyphase).
 
@@ -2410,6 +2488,14 @@ up, down:  resampling ratio, as positive INTEGERS (reduced internally).
            once silently became a 2x resample. For an arbitrary ratio pick
            an integer pair (e.g. 27/10) or use decimate()/interpolate().
 half_len:  controls filter length / quality.
+compensate_delay: True (default) removes the anti-alias filter's group
+           delay, so output sample m lines up with input time
+           m * down / up. False gives the causal filter's output instead,
+           as a real-time filter would produce it: the same samples, later
+           by half_len * max(up, down) / up INPUT samples (for decimate by
+           D that is half_len * D input samples, i.e. half_len output
+           samples). The output length is the same either way, so with
+           False the last part of the signal falls off the end.
 
 
 **Parameters:**
@@ -2421,6 +2507,7 @@ half_len:  controls filter length / quality.
 | `down` | `int` | *required* |
 | `half_len` | `int` | `10` |
 | `window` | `str` | `'hamming'` |
+| `compensate_delay` | `bool` | `True` |
 
 
 **Returns:** `np.ndarray`
@@ -2438,6 +2525,10 @@ beta:         roll-off factor in [0, 1]; larger = more bandwidth, gentler.
 Returns the normalized tap array. Used on BOTH ends: shape on transmit,
 matched-filter with the same taps on receive (root * root = raised cosine,
 the zero-ISI pulse).
+
+The tap count is always odd, so there is a tap at t = 0 and shaped symbols
+land on the sampling grid: sps * span_symbols + 1 taps, or one more when
+sps * span_symbols is odd.
 
 
 **Parameters:**
@@ -2522,7 +2613,16 @@ Estimate SNR by comparing in-band power to out-of-band (noise) power.
 
 signal_band_hz: (low, high) frequency range (relative to center) holding
                 the signal. Everything else in the spectrum is treated as
-                noise. A coarse but useful estimate.
+                noise, assumed white.
+
+The result uses the same definition as ``add_noise``: total signal power
+over total noise power across the whole sampled bandwidth. The noise
+density is measured out of band; the signal power is the in-band power
+less the noise lying under it. So ``snr_db(add_noise(x, s), ...)`` reads
+about ``s`` when signal_band_hz covers the signal. Returns ``-inf`` when
+the band holds no power above the noise floor. A coarse but useful
+estimate: it is only as good as the white-noise assumption and the band
+you give it.
 
 
 **Parameters:**
@@ -3124,6 +3224,10 @@ Delay the signal by an integer number of samples (zero-pad the front).
 Models propagation delay / a late frame start. The output is the same length
 as the input (the tail is truncated); negative delay advances. OUR code.
 
+delay_samples must be a whole number: a fractional delay needs an
+interpolating filter, which this does not do, and is refused rather than
+truncated.
+
 
 **Parameters:**
 
@@ -3279,10 +3383,10 @@ Parameters
 ----------
 iq : np.ndarray
     Complex baseband input. Not mutated.
-linewidth_hz : float
-    Oscillator linewidth (Hz). 0 = ideal oscillator (no phase noise).
 sample_rate : float
     Sample rate (Hz).
+linewidth_hz : float
+    Oscillator linewidth (Hz). 0 = ideal oscillator (no phase noise).
 seed : int, optional
     Seed for the random walk; fixing it makes the result deterministic (so
     one seed == one repeatable "device").
@@ -3318,7 +3422,8 @@ decay avoids pumping on noise. Both rates are in (0, 1]; larger = faster.
 
 mode:     "rms" tracks average power (smoother; good for analog/voice),
           "peak" tracks the running peak (twitchier; better anti-clipping).
-target:   the level the loop steers the signal toward.
+target:   the level the loop steers the signal toward (> 0): the rms
+          amplitude in "rms" mode, the peak amplitude in "peak" mode.
 attack:   tracking rate when the measured level is ABOVE target (gain down).
 decay:    tracking rate when the measured level is BELOW target (gain up).
 max_gain: optional ceiling on the gain (None = no ceiling; see the module
@@ -3437,7 +3542,7 @@ to test how the link holds up before any hardware.
 
 
 
-### `apply_device_impairments(iq: 'np.ndarray', device: 'DeviceImpairments', sample_rate: 'float', carrier_hz: 'float', seed: 'int | None' = None) -> 'np.ndarray'`
+### `apply_device_impairments(iq: 'np.ndarray', sample_rate: 'float', device: 'DeviceImpairments', carrier_hz: 'float', seed: 'int | None' = None) -> 'np.ndarray'`
 
 Apply a full device signature to a clean signal.
 
@@ -3451,10 +3556,10 @@ Parameters
 ----------
 iq : np.ndarray
     Clean complex baseband. Not mutated.
-device : DeviceImpairments
-    The signature to stamp on.
 sample_rate : float
     Sample rate (Hz).
+device : DeviceImpairments
+    The signature to stamp on.
 carrier_hz : float
     Nominal carrier (Hz), needed to turn ppm into an absolute CFO.
 seed : int, optional
@@ -3471,8 +3576,8 @@ np.ndarray
 | Parameter | Type | Default |
 |---|---|---|
 | `iq` | `np.ndarray` | *required* |
-| `device` | `DeviceImpairments` | *required* |
 | `sample_rate` | `float` | *required* |
+| `device` | `DeviceImpairments` | *required* |
 | `carrier_hz` | `float` | *required* |
 | `seed` | `int | None` | `None` |
 
@@ -3606,10 +3711,11 @@ recording) applies the same one rather than re-deriving it:
     converter can produce.
 
 ``channel_excess_db``
-    Power inside ``channel_bw_hz`` of DC, relative to the outer 20% of the
-    span. A real carrier is a hump standing above its surroundings; a
-    flat spectrum means nothing is there. Skipped when channel_bw_hz is
-    None or the capture is too short to average.
+    Power inside the channel -- ``channel_bw_hz`` wide, centred on DC --
+    relative to the noise floor in a band beside it. A real carrier is a
+    hump standing above its surroundings; a flat spectrum means nothing
+    is there. Skipped when channel_bw_hz is None or the capture is too
+    short to average.
 
 ``dc_ratio``
     |mean| of the complex samples over the rms of what is left after the
@@ -3623,8 +3729,10 @@ recording) applies the same one rather than re-deriving it:
 Args:
     iq:          complex samples normalized to +/-1 (as sources return).
     sample_rate: Hz, used to place the channel band.
-    channel_bw_hz:  half-width in Hz of the channel of interest. None skips
-                 the spectral check.
+    channel_bw_hz:  FULL width in Hz of the channel of interest, centred
+                 on 0 Hz (200e3 for a broadcast FM station) -- the same
+                 meaning as in ``channelize``. None skips the spectral
+                 check.
     adc_bits:    converter width; 8 for HackRF's ci8. Counts scale is
              2**(adc_bits-1) = 128, matching the loader's /128
              normalization, so a full-scale sample reads as +/-128.
@@ -3715,13 +3823,23 @@ unit-rate symbols -- these numbers are pinned by tests/test_sync.py:
 
 
 
-### `channelize(iq: 'Any', sample_rate: 'float', offset_hz: 'float', channel_bw_hz: 'float', decim: 'int | None' = None) -> 'tuple[np.ndarray, float]'`
+### `channelize(iq: 'Any', sample_rate: 'float', offset_hz: 'float', channel_bw_hz: 'float', decim: 'int | None' = None, compensate_delay: 'bool' = True) -> 'tuple[np.ndarray, float]'`
 
 Extract the single channel at offset_hz with bandwidth channel_bw_hz. OUR code.
+
+channel_bw_hz is the FULL width of the channel (the filter keeps
++/- channel_bw_hz / 2 around offset_hz), as everywhere in the library.
 
 tune -> lowpass -> decimate. Returns (channel_iq, new_sample_rate). decim
 defaults to the largest integer that keeps the channel comfortably inside
 the new Nyquist (new rate >= ~2.5x the channel bandwidth).
+
+Delay: compensated by default -- output sample m is input time
+m * decim, so the channel lines up with the capture it came from (and with
+annotations, burst indices, or another channel extracted the same way).
+With compensate_delay=False both stages are causal, as a real-time chain
+would produce them: the channel filter (201 taps) delays by 100 input
+samples and the decimator by a further 10 output samples.
 
 Use this when you want one specific channel at an arbitrary offset/width.
 For splitting the whole band into a uniform grid, use channelize_bank.
@@ -3736,13 +3854,14 @@ For splitting the whole band into a uniform grid, use channelize_bank.
 | `offset_hz` | `float` | *required* |
 | `channel_bw_hz` | `float` | *required* |
 | `decim` | `int | None` | `None` |
+| `compensate_delay` | `bool` | `True` |
 
 
 **Returns:** `tuple[np.ndarray, float]`
 
 
 
-### `channelize_bank(iq: 'Any', sample_rate: 'float', n_channels: 'int', decim: 'int | None' = None, taps_per_channel: 'int' = 12) -> 'tuple[np.ndarray, float, np.ndarray]'`
+### `channelize_bank(iq: 'Any', sample_rate: 'float', n_channels: 'int', decim: 'int | None' = None, taps_per_channel: 'int' = 12, compensate_delay: 'bool' = True) -> 'tuple[np.ndarray, float, np.ndarray]'`
 
 Split the band into n_channels equal channels via a polyphase filterbank.
 
@@ -3775,6 +3894,25 @@ The prototype is a lowpass with cutoff at the channel half-width; taps_per_chann
 sets its length (N * taps_per_channel taps total) -- more = sharper channel
 edges, more compute.
 
+Delay (compensate_delay):
+    True (default) -> the prototype's group delay is removed: output
+        frame m of every channel is input time m * decim, there are
+        ceil(len(iq) / decim) frames, and row k equals "mix the input
+        down by center_freqs[k], filter with the prototype centred,
+        keep every decim-th sample" -- the same convention as
+        ``channelize`` and ``decimate``, so the two can be compared or
+        mixed sample for sample. (The prototype has an even number of
+        taps, so "centred" carries the half-sample offset
+        ``fir_apply_centered`` has for an even-length filter.)
+    False -> the causal bank, as a streaming implementation produces it:
+        frame m is referenced to input sample m * decim + N - 1 (the
+        last sample of the m-th input block when decim = N), the content
+        is later than that reference by the prototype's group delay,
+        (N * taps_per_channel - 1) / 2 input samples, there are
+        (len(iq) - N) // decim + 1 frames, and each channel carries a
+        fixed phase offset (the constant part of the mixer phase is
+        dropped).
+
 
 **Parameters:**
 
@@ -3785,6 +3923,7 @@ edges, more compute.
 | `n_channels` | `int` | *required* |
 | `decim` | `int | None` | `None` |
 | `taps_per_channel` | `int` | `12` |
+| `compensate_delay` | `bool` | `True` |
 
 
 **Returns:** `tuple[np.ndarray, float, np.ndarray]`
@@ -3813,7 +3952,9 @@ frequency this reference was captured at. Example:
     dbm = cal.power_dbm(capture, at_frequency_hz=433.92e6)
 
 Returns a Calibration. The measurement should be on a steady reference tone;
-a noisy or fluctuating source gives a noisy offset.
+a noisy or fluctuating source gives a noisy offset. Raises ValueError if
+the reference capture is empty or all zeros: there is no power to compare
+against, and the "offset" would be infinite or meaningless.
 
 
 **Parameters:**
@@ -3838,7 +3979,7 @@ Convolution of two signals. OUR code (thin, for a uniform API).
 
 Unlike correlate, convolution does NOT conjugate -- it's the filtering
 operation. Provided alongside correlate so the distinction is explicit and
-both are first-class.
+both are first-class. Integer input is promoted to float64 first.
 
 
 **Parameters:**
@@ -3860,7 +4001,7 @@ Remove a broadcast-FM carrier frequency offset. OUR code.
 
 If ``cfo_hz`` is None it is measured with ``estimate_fm_cfo`` (any keyword
 arguments are forwarded to it). The correction is a frequency shift by
-``-cfo_hz`` -- ``frequency_shift(iq, -cfo_hz, sample_rate)`` -- which brings
+``-cfo_hz`` -- ``frequency_shift(iq, sample_rate, -cfo_hz)`` -- which brings
 the carrier back to center. Estimating and correcting are separated on
 purpose (``estimate_fm_cfo`` never mutates data), and this is the
 convenience that does both in one call for the common case.
@@ -3893,7 +4034,8 @@ well-known footgun (conjugating it yourself double-conjugates and breaks the
 result). This wrapper exists so that subtlety lives in ONE place. Returns
 the complex cross-correlation; take np.abs for a magnitude.
 
-mode: "full", "same", or "valid" (as numpy).
+mode: "full", "same", or "valid" (as numpy). Integer input is promoted to
+float64 first, so int8/int16 samples cannot overflow.
 
 
 **Parameters:**
@@ -4018,9 +4160,13 @@ np.ndarray
 
 
 
-### `decimate(iq: 'Any', factor: 'int', half_len: 'int' = 10) -> 'np.ndarray'`
+### `decimate(iq: 'Any', factor: 'int', half_len: 'int' = 10, compensate_delay: 'bool' = True) -> 'np.ndarray'`
 
 Lowpass then keep every ``factor``-th sample. OUR code (via resample).
+
+Delay: compensated by default -- output sample m is input time
+m * factor. With compensate_delay=False the output is the causal
+filter's, later by half_len output samples (see resample_poly).
 
 
 **Parameters:**
@@ -4030,6 +4176,7 @@ Lowpass then keep every ``factor``-th sample. OUR code (via resample).
 | `iq` | `Any` | *required* |
 | `factor` | `int` | *required* |
 | `half_len` | `int` | `10` |
+| `compensate_delay` | `bool` | `True` |
 
 
 **Returns:** `np.ndarray`
@@ -4063,18 +4210,18 @@ blocks.
 
 
 
-### `design_bandpass(low_hz: 'float', high_hz: 'float', sample_rate: 'float', num_taps: 'int' = 101, window: 'Any' = 'hamming') -> 'np.ndarray'`
+### `design_bandpass(sample_rate: 'float', low_hz: 'float', high_hz: 'float', num_taps: 'int' = 101, window: 'Any' = 'hamming') -> 'np.ndarray'`
 
-Design a bandpass FIR. Returns tap coefficients.
+Design a bandpass FIR passing low_hz..high_hz. Returns tap coefficients.
 
 
 **Parameters:**
 
 | Parameter | Type | Default |
 |---|---|---|
+| `sample_rate` | `float` | *required* |
 | `low_hz` | `float` | *required* |
 | `high_hz` | `float` | *required* |
-| `sample_rate` | `float` | *required* |
 | `num_taps` | `int` | `101` |
 | `window` | `Any` | `'hamming'` |
 
@@ -4083,7 +4230,7 @@ Design a bandpass FIR. Returns tap coefficients.
 
 
 
-### `design_highpass(cutoff_hz: 'float', sample_rate: 'float', num_taps: 'int' = 101, window: 'Any' = 'hamming') -> 'np.ndarray'`
+### `design_highpass(sample_rate: 'float', cutoff_hz: 'float', num_taps: 'int' = 101, window: 'Any' = 'hamming') -> 'np.ndarray'`
 
 Design a highpass FIR. Returns tap coefficients.
 
@@ -4092,8 +4239,8 @@ Design a highpass FIR. Returns tap coefficients.
 
 | Parameter | Type | Default |
 |---|---|---|
-| `cutoff_hz` | `float` | *required* |
 | `sample_rate` | `float` | *required* |
+| `cutoff_hz` | `float` | *required* |
 | `num_taps` | `int` | `101` |
 | `window` | `Any` | `'hamming'` |
 
@@ -4102,12 +4249,13 @@ Design a highpass FIR. Returns tap coefficients.
 
 
 
-### `design_lowpass(cutoff_hz: 'float', sample_rate: 'float', num_taps: 'int' = 101, window: 'Any' = 'hamming') -> 'np.ndarray'`
+### `design_lowpass(sample_rate: 'float', cutoff_hz: 'float', num_taps: 'int' = 101, window: 'Any' = 'hamming') -> 'np.ndarray'`
 
 Design a lowpass FIR. Returns tap coefficients (numpy array).
 
+sample_rate: Hz. First, as everywhere in the library: the sample rate
+             comes before any frequency argument.
 cutoff_hz:   passband edge in Hz.
-sample_rate: Hz.
 num_taps:    filter length (odd recommended for a linear-phase Type-I FIR).
 
 
@@ -4115,8 +4263,8 @@ num_taps:    filter length (odd recommended for a linear-phase Type-I FIR).
 
 | Parameter | Type | Default |
 |---|---|---|
-| `cutoff_hz` | `float` | *required* |
 | `sample_rate` | `float` | *required* |
+| `cutoff_hz` | `float` | *required* |
 | `num_taps` | `int` | `101` |
 | `window` | `Any` | `'hamming'` |
 
@@ -4289,7 +4437,10 @@ pass the result to frequency_shift / tune_to_baseband if you want to
 correct). Returns the offset in Hz.
 
 For a clean single-carrier signal this is just the FFT peak. For modulated
-signals it estimates the spectral centroid of the strongest region.
+signals it estimates the spectral centroid of the strongest region. The
+whole input is used: the power spectrum is averaged over consecutive
+nfft-sample segments (default nfft: 8192, or the input length if shorter),
+so a carrier that appears late in a capture is still found.
 
 NOT for FSK. An FSK burst's strongest components are the mark/space tones
 at +/-deviation_hz, so this returns roughly +/-deviation, NOT the carrier
@@ -4348,7 +4499,7 @@ float
 
 
 
-### `estimate_fm_cfo(iq: 'Any', sample_rate: 'float', *, channel_bw_hz: 'float' = 100000.0, trim_hz: 'float | None' = None) -> 'float | None'`
+### `estimate_fm_cfo(iq: 'Any', sample_rate: 'float', *, channel_bw_hz: 'float' = 200000.0, trim_hz: 'float | None' = None) -> 'float | None'`
 
 Estimate a broadcast-FM capture's carrier frequency offset, in Hz.
 
@@ -4377,14 +4528,17 @@ station is actually there with ``fm_pilot_excess_db`` before trusting this
 number, because the mean of noise is not a carrier offset.
 
 Args:
-    channel_bw_hz: FM channel half-not-needed; used only to size the click
-        trim. Broadcast FM is ~100 kHz half-bandwidth of program content.
+    channel_bw_hz: FULL width of the FM channel in Hz (200 kHz for
+        broadcast FM: ~100 kHz either side of the carrier) -- the same
+        meaning as in ``channelize`` and ``capture_health``. Used for the
+        minimum-rate check and to size the click trim; the channel filter
+        itself is fixed for broadcast FM.
     trim_hz: discriminator "clicks" (phase wraps in deep fades / low SNR)
         are impulsive outliers that bias a plain mean. Samples whose
         demodulated frequency exceeds trim_hz in magnitude are dropped
-        before averaging. Default 1.5 * channel_bw_hz keeps the full +/-75 kHz
+        before averaging. Default 0.75 * channel_bw_hz keeps the full +/-75 kHz
         deviation swing while rejecting the near-+/-Nyquist click spikes.
-        Pass None to disable trimming.
+        Pass 0 to disable trimming.
 
 Returns the offset in Hz (positive = the signal sits above the tuned
 center), or None when the capture is too short or the rate too low to
@@ -4399,7 +4553,7 @@ OUR code.
 |---|---|---|
 | `iq` | `Any` | *required* |
 | `sample_rate` | `float` | *required* |
-| `channel_bw_hz` | `float` | `100000.0` |
+| `channel_bw_hz` | `float` | `200000.0` |
 | `trim_hz` | `float | None` | `None` |
 
 
@@ -4503,7 +4657,8 @@ reference : np.ndarray, optional
 Returns
 -------
 float
-    Phase-error variance in rad^2.
+    Phase-error variance in rad^2. NaN when there is nothing to measure
+    (no samples, or a single sample with no ``reference``).
 
 Notes
 -----
@@ -4782,6 +4937,13 @@ complex IQ is filtered as a whole (numpy.convolve handles complex).
 Returns an array the same length as ``iq`` (the causal 'full' convolution
 truncated to the first len(iq) samples -- matching lfilter's output).
 
+Delay: NOT compensated. This is the causal filter, so a linear-phase FIR
+delays the signal by (len(taps) - 1) / 2 samples and the last that many
+samples of the response fall off the end. Use ``fir_apply_centered`` for
+output time-aligned with the input. (Two functions rather than a flag,
+because the causal form is the one a streaming chain can reproduce:
+``StreamingFIR`` matches this function, not the centered one.)
+
 
 **Parameters:**
 
@@ -4801,7 +4963,11 @@ Apply an FIR with the group delay removed (zero-phase alignment).
 
 A linear-phase FIR of length L delays the signal by (L-1)/2 samples. For
 analysis where you want the output time-aligned with the input, this
-returns the 'same'-mode convolution (centered), trimming the delay.
+returns the centered part of the convolution, trimming the delay.
+
+The output always has exactly len(iq) samples. (numpy's mode="same"
+returns max(len(iq), len(taps)) samples, so an input shorter than the
+filter would come back longer than it went in.)
 
 
 **Parameters:**
@@ -4854,8 +5020,8 @@ frequency: the IQ phase is the running integral of the message, scaled by
 the deviation. fm_demod recovers it by differentiating the phase.
 
 message:      real-valued message, expected roughly in [-1, 1].
-deviation_hz: peak frequency deviation (must match the demod's deviation_hz).
 sample_rate:  sample rate in Hz.
+deviation_hz: peak frequency deviation (must match the demod's deviation_hz).
 
 Returns unit-magnitude complex64 IQ (FM is constant-envelope).
 
@@ -4925,12 +5091,15 @@ The input is the MPX baseband -- the real output of ``fm_demod`` at the
 composite rate (>= ~120 kHz so the 38 kHz subcarrier survives), BEFORE
 de-emphasis and audio resampling. Broadcast FM stereo carries:
 
-    composite = (L+R)  +  (L-R)*cos(2*w_p*t)  +  pilot*cos(w_p*t)  [+ RDS]
+    composite = (L+R)  +  (L-R)*sin(2*w_p*t)  +  pilot*sin(w_p*t)  [+ RDS]
 
 where w_p is the 19 kHz pilot. (L+R) is the mono sum at baseband (0-15
 kHz); (L-R) is a DSB-SC subcarrier centered at 38 kHz -- exactly twice the
 pilot, and phase-locked to it, which is the whole point of transmitting
-the pilot. Decoding:
+the pilot. The phase relationship is fixed by the broadcast standard
+(47 CFR 73.322, ITU-R BS.450): the subcarrier crosses zero going positive
+at every zero crossing of the pilot, i.e. sin(2wt) against sin(wt).
+Decoding:
 
   1. Bandpass the pilot at 19 kHz.
   2. Double its phase to synthesize a UNIT-amplitude 38 kHz reference
@@ -4939,7 +5108,7 @@ the pilot. Decoding:
      Phase-locking is what makes the coherent detection below work; a
      free-running 38 kHz oscillator would drift and scramble L-R.
   3. Coherent-detect the subcarrier: multiply the composite by the 38 kHz
-     reference and lowpass to the audio band. 2 * <mpx * cos(2wt)>
+     reference and lowpass to the audio band. 2 * <mpx * sin(2wt)>
      recovers (L-R).
   4. Lowpass the composite directly for (L+R).
   5. Matrix: L = ((L+R) + (L-R)) / 2, R = ((L+R) - (L-R)) / 2.
@@ -5102,7 +5271,7 @@ Returns per-sample symbol indices 0..n_levels-1.
 
 
 
-### `fsk_modulate(bits: 'Any', samples_per_symbol: 'int', deviation_hz: 'float', sample_rate: 'float', pad_symbols: 'int' = 0) -> 'np.ndarray'`
+### `fsk_modulate(bits: 'Any', sample_rate: 'float', samples_per_symbol: 'int', deviation_hz: 'float', pad_symbols: 'int' = 0) -> 'np.ndarray'`
 
 Binary FSK: bit selects one of two frequencies. Inverse of fsk_demod.
 
@@ -5112,9 +5281,9 @@ which keeps the spectrum clean). fsk_demod recovers bits from the
 instantaneous frequency's sign.
 
 bits:               sequence of 0/1.
+sample_rate:        sample rate in Hz.
 samples_per_symbol: samples per bit.
 deviation_hz:       frequency shift magnitude (match the demod's threshold).
-sample_rate:        sample rate in Hz.
 pad_symbols:        symbols of silence appended to EACH end of the burst
                     (default 0: exact legacy output). The first/last
                     symbols of an unpadded burst sit flush against the
@@ -5133,9 +5302,9 @@ constant-envelope); the pad regions are silence.
 | Parameter | Type | Default |
 |---|---|---|
 | `bits` | `Any` | *required* |
+| `sample_rate` | `float` | *required* |
 | `samples_per_symbol` | `int` | *required* |
 | `deviation_hz` | `float` | *required* |
-| `sample_rate` | `float` | *required* |
 | `pad_symbols` | `int` | `0` |
 
 
@@ -5231,9 +5400,13 @@ measuring frequency as its slope).
 
 
 
-### `interpolate(iq: 'Any', factor: 'int', half_len: 'int' = 10) -> 'np.ndarray'`
+### `interpolate(iq: 'Any', factor: 'int', half_len: 'int' = 10, compensate_delay: 'bool' = True) -> 'np.ndarray'`
 
 Upsample by ``factor`` with interpolation filtering. OUR code.
+
+Delay: compensated by default -- output sample m * factor is input
+sample m. With compensate_delay=False the output is the causal filter's,
+later by half_len input samples (see resample_poly).
 
 
 **Parameters:**
@@ -5243,6 +5416,7 @@ Upsample by ``factor`` with interpolation filtering. OUR code.
 | `iq` | `Any` | *required* |
 | `factor` | `int` | *required* |
 | `half_len` | `int` | `10` |
+| `compensate_delay` | `bool` | `True` |
 
 
 **Returns:** `np.ndarray`
@@ -5682,7 +5856,7 @@ input AND a known amplitude scale (QAM decisions depend on absolute level,
 unlike PSK). Recover first, then normalize:
 
     corr = carrier_recovery(iq, method="costas", order=4)
-    syms = symbol_sym(corr, sps)
+    syms = symbol_sync(corr, sps)
     bits, pts = qam16_demod(syms)   # normalize=True scales by RMS
 
 The 16 points sit on a 4x4 grid at I,Q in {-3,-1,+1,+3} (scaled). Each axis
@@ -5801,7 +5975,7 @@ is never near your signal in the first place. See docs/DC_SPIKE.md.
 
 
 
-### `resample_poly(iq: 'Any', up: 'int', down: 'int', half_len: 'int' = 10, window: 'str' = 'hamming') -> 'np.ndarray'`
+### `resample_poly(iq: 'Any', up: 'int', down: 'int', half_len: 'int' = 10, window: 'str' = 'hamming', compensate_delay: 'bool' = True) -> 'np.ndarray'`
 
 Rational resample by up/down. OUR implementation (polyphase).
 
@@ -5826,6 +6000,14 @@ up, down:  resampling ratio, as positive INTEGERS (reduced internally).
            once silently became a 2x resample. For an arbitrary ratio pick
            an integer pair (e.g. 27/10) or use decimate()/interpolate().
 half_len:  controls filter length / quality.
+compensate_delay: True (default) removes the anti-alias filter's group
+           delay, so output sample m lines up with input time
+           m * down / up. False gives the causal filter's output instead,
+           as a real-time filter would produce it: the same samples, later
+           by half_len * max(up, down) / up INPUT samples (for decimate by
+           D that is half_len * D input samples, i.e. half_len output
+           samples). The output length is the same either way, so with
+           False the last part of the signal falls off the end.
 
 
 **Parameters:**
@@ -5837,6 +6019,7 @@ half_len:  controls filter length / quality.
 | `down` | `int` | *required* |
 | `half_len` | `int` | `10` |
 | `window` | `str` | `'hamming'` |
+| `compensate_delay` | `bool` | `True` |
 
 
 **Returns:** `np.ndarray`
@@ -5854,6 +6037,10 @@ beta:         roll-off factor in [0, 1]; larger = more bandwidth, gentler.
 Returns the normalized tap array. Used on BOTH ends: shape on transmit,
 matched-filter with the same taps on receive (root * root = raised cosine,
 the zero-ISI pulse).
+
+The tap count is always odd, so there is a tap at t = 0 and shaped symbols
+land on the sampling grid: sps * span_symbols + 1 taps, or one more when
+sps * span_symbols is odd.
 
 
 **Parameters:**
@@ -6038,7 +6225,16 @@ Estimate SNR by comparing in-band power to out-of-band (noise) power.
 
 signal_band_hz: (low, high) frequency range (relative to center) holding
                 the signal. Everything else in the spectrum is treated as
-                noise. A coarse but useful estimate.
+                noise, assumed white.
+
+The result uses the same definition as ``add_noise``: total signal power
+over total noise power across the whole sampled bandwidth. The noise
+density is measured out of band; the signal power is the in-band power
+less the noise lying under it. So ``snr_db(add_noise(x, s), ...)`` reads
+about ``s`` when signal_band_hz covers the signal. Returns ``-inf`` when
+the band holds no power above the noise floor. A coarse but useful
+estimate: it is only as good as the white-noise assumption and the band
+you give it.
 
 
 **Parameters:**
@@ -6628,12 +6824,15 @@ The input is the MPX baseband -- the real output of ``fm_demod`` at the
 composite rate (>= ~120 kHz so the 38 kHz subcarrier survives), BEFORE
 de-emphasis and audio resampling. Broadcast FM stereo carries:
 
-    composite = (L+R)  +  (L-R)*cos(2*w_p*t)  +  pilot*cos(w_p*t)  [+ RDS]
+    composite = (L+R)  +  (L-R)*sin(2*w_p*t)  +  pilot*sin(w_p*t)  [+ RDS]
 
 where w_p is the 19 kHz pilot. (L+R) is the mono sum at baseband (0-15
 kHz); (L-R) is a DSB-SC subcarrier centered at 38 kHz -- exactly twice the
 pilot, and phase-locked to it, which is the whole point of transmitting
-the pilot. Decoding:
+the pilot. The phase relationship is fixed by the broadcast standard
+(47 CFR 73.322, ITU-R BS.450): the subcarrier crosses zero going positive
+at every zero crossing of the pilot, i.e. sin(2wt) against sin(wt).
+Decoding:
 
   1. Bandpass the pilot at 19 kHz.
   2. Double its phase to synthesize a UNIT-amplitude 38 kHz reference
@@ -6642,7 +6841,7 @@ the pilot. Decoding:
      Phase-locking is what makes the coherent detection below work; a
      free-running 38 kHz oscillator would drift and scramble L-R.
   3. Coherent-detect the subcarrier: multiply the composite by the 38 kHz
-     reference and lowpass to the audio band. 2 * <mpx * cos(2wt)>
+     reference and lowpass to the audio band. 2 * <mpx * sin(2wt)>
      recovers (L-R).
   4. Lowpass the composite directly for (L+R).
   5. Matrix: L = ((L+R) + (L-R)) / 2, R = ((L+R) - (L-R)) / 2.
@@ -6916,7 +7115,7 @@ input AND a known amplitude scale (QAM decisions depend on absolute level,
 unlike PSK). Recover first, then normalize:
 
     corr = carrier_recovery(iq, method="costas", order=4)
-    syms = symbol_sym(corr, sps)
+    syms = symbol_sync(corr, sps)
     bits, pts = qam16_demod(syms)   # normalize=True scales by RMS
 
 The 16 points sit on a 4x4 grid at I,Q in {-3,-1,+1,+3} (scaled). Each axis
@@ -7149,8 +7348,8 @@ frequency: the IQ phase is the running integral of the message, scaled by
 the deviation. fm_demod recovers it by differentiating the phase.
 
 message:      real-valued message, expected roughly in [-1, 1].
-deviation_hz: peak frequency deviation (must match the demod's deviation_hz).
 sample_rate:  sample rate in Hz.
+deviation_hz: peak frequency deviation (must match the demod's deviation_hz).
 
 Returns unit-magnitude complex64 IQ (FM is constant-envelope).
 
@@ -7168,7 +7367,7 @@ Returns unit-magnitude complex64 IQ (FM is constant-envelope).
 
 
 
-### `fsk_modulate(bits: 'Any', samples_per_symbol: 'int', deviation_hz: 'float', sample_rate: 'float', pad_symbols: 'int' = 0) -> 'np.ndarray'`
+### `fsk_modulate(bits: 'Any', sample_rate: 'float', samples_per_symbol: 'int', deviation_hz: 'float', pad_symbols: 'int' = 0) -> 'np.ndarray'`
 
 Binary FSK: bit selects one of two frequencies. Inverse of fsk_demod.
 
@@ -7178,9 +7377,9 @@ which keeps the spectrum clean). fsk_demod recovers bits from the
 instantaneous frequency's sign.
 
 bits:               sequence of 0/1.
+sample_rate:        sample rate in Hz.
 samples_per_symbol: samples per bit.
 deviation_hz:       frequency shift magnitude (match the demod's threshold).
-sample_rate:        sample rate in Hz.
 pad_symbols:        symbols of silence appended to EACH end of the burst
                     (default 0: exact legacy output). The first/last
                     symbols of an unpadded burst sit flush against the
@@ -7199,9 +7398,9 @@ constant-envelope); the pad regions are silence.
 | Parameter | Type | Default |
 |---|---|---|
 | `bits` | `Any` | *required* |
+| `sample_rate` | `float` | *required* |
 | `samples_per_symbol` | `int` | *required* |
 | `deviation_hz` | `float` | *required* |
-| `sample_rate` | `float` | *required* |
 | `pad_symbols` | `int` | `0` |
 
 
@@ -7315,6 +7514,10 @@ beta:         roll-off factor in [0, 1]; larger = more bandwidth, gentler.
 Returns the normalized tap array. Used on BOTH ends: shape on transmit,
 matched-filter with the same taps on receive (root * root = raised cosine,
 the zero-ISI pulse).
+
+The tap count is always odd, so there is a tap at t = 0 and shaped symbols
+land on the sampling grid: sps * span_symbols + 1 taps, or one more when
+sps * span_symbols is odd.
 
 
 **Parameters:**
@@ -7582,7 +7785,8 @@ reference : np.ndarray, optional
 Returns
 -------
 float
-    Phase-error variance in rad^2.
+    Phase-error variance in rad^2. NaN when there is nothing to measure
+    (no samples, or a single sample with no ``reference``).
 
 Notes
 -----
@@ -7792,7 +7996,7 @@ Yield the array in consecutive ``block_size`` slices (last may be short).
 
 #### `read(self, n_samples: 'int') -> 'np.ndarray'`
 
-Return the whole array (or the first n_samples).
+Return the first n_samples of the array (all of it if it is shorter).
 
 | Parameter | Type | Default |
 |---|---|---|
@@ -7928,7 +8132,7 @@ Reset the buffer and counter.
 
 #### `transmit(self, iq: 'np.ndarray') -> 'None'`
 
-Append the IQ to the in-memory buffer (no radio).
+Append a copy of the IQ to the in-memory buffer (no radio).
 
 | Parameter | Type | Default |
 |---|---|---|
@@ -8227,7 +8431,8 @@ offset_samples: skip this many complex samples from the start.
 
 Returns (iq_complex64, meta_dict). The datatype is read from the sidecar so
 hackrfpy's ci8 captures decode correctly; everything is normalized to
-complex64 in roughly [-1, 1).
+complex64 in roughly [-1, 1). Raises ValueError if the sidecar does not
+say what the datatype is.
 
 
 **Parameters:**
@@ -8289,6 +8494,13 @@ annotations: an optional list of Annotation objects (or raw SigMF annotation
 dicts) to record labeled regions of the capture. They round-trip: load_iq /
 read_annotations read them back as Annotation objects.
 
+extra_global adds keys to the sidecar's global object. It may not set
+core:datatype, core:sample_rate or core:version, which describe the data
+this function writes. Everything in it must be JSON-serializable (convert
+numpy scalars with int()/float()); the sidecar is serialized before either
+file is touched, so a bad value raises without disturbing an existing
+recording at that path.
+
 
 **Parameters:**
 
@@ -8324,7 +8536,7 @@ Build declaratively and run:
 
     pipe = (Pipeline(source)
             .add(StreamingFIR(taps), "filter")
-            .add(StreamingFMDemod(75000, fs), "demod")
+            .add(StreamingFMDemod(fs, 75000), "demod")
             .tap(lambda b: meter.update(b)))      # live peek, flow unchanged
     audio = pipe.run()                            # or run(sink=write_audio)
 
@@ -8404,6 +8616,14 @@ When the source runs dry the stages are flushed (see ``flush``) and
 any tail is delivered like a final block, so a Pipeline run produces
 the same sample count as the whole-record function. Stopping early via
 ``max_blocks`` does NOT flush: the stream was cut, not ended.
+
+Exactly ``max_blocks`` blocks are pulled from the source -- the limit
+is checked before asking for the next block, so nothing is taken from
+a live source and thrown away, and a second ``run`` carries on with
+the very next block. It follows that a finite source holding exactly
+``max_blocks`` blocks counts as cut (the run cannot know it was the
+end without pulling one more) and is not flushed; call ``flush()``
+yourself if you know the stream is over.
 
 Returns the result list (or None if a sink was given); if profile,
 returns (results_or_None, PipelineStats).
@@ -8553,6 +8773,10 @@ concatenated stream: the previous block's last ``len(taps) - 1`` samples
 are prepended, filtered, and discarded, which is exactly the history a
 causal FIR has at that point.
 
+Delay: causal, like ``fir_apply`` -- (len(taps) - 1) / 2 samples for a
+linear-phase filter. It is not compensated (a block-by-block filter
+cannot see the future); account for it downstream if alignment matters.
+
 
 **Constructor:** `StreamingFIR(self, taps: 'np.ndarray') -> 'None'`
 
@@ -8584,12 +8808,12 @@ whole record (which is one shorter than its input).
 to roughly normalized audio, otherwise raw radians/sample.
 
 
-**Constructor:** `StreamingFMDemod(self, deviation_hz: 'float | None' = None, sample_rate: 'float | None' = None) -> 'None'`
+**Constructor:** `StreamingFMDemod(self, sample_rate: 'float | None' = None, deviation_hz: 'float | None' = None) -> 'None'`
 
 | Parameter | Type | Default |
 |---|---|---|
-| `deviation_hz` | `float | None` | `None` |
 | `sample_rate` | `float | None` | `None` |
+| `deviation_hz` | `float | None` | `None` |
 
 
 **Methods:**
@@ -8612,12 +8836,12 @@ continues the LO from where the previous block left it. Output matches
 ``frequency_shift`` on the whole record.
 
 
-**Constructor:** `StreamingMixer(self, shift_hz: 'float', sample_rate: 'float') -> 'None'`
+**Constructor:** `StreamingMixer(self, sample_rate: 'float', shift_hz: 'float') -> 'None'`
 
 | Parameter | Type | Default |
 |---|---|---|
-| `shift_hz` | `float` | *required* |
 | `sample_rate` | `float` | *required* |
+| `shift_hz` | `float` | *required* |
 
 
 **Methods:**
@@ -8809,7 +9033,10 @@ disagree.
 Queue a message for reliable delivery (an application event).
 
 Raises RuntimeError once the link has failed (a frame exhausted its
-retries); call reset() on both ends to start a fresh session.
+retries); call reset() on both ends to start a fresh session. Raises
+ValueError for a message longer than MAX_MESSAGE_BYTES (253): it
+cannot fit in one frame, and queueing it would leave it "in flight"
+forever -- never transmitted, retried until the link failed.
 
 | Parameter | Type | Default |
 |---|---|---|
@@ -8827,6 +9054,11 @@ crc_ok, payload_hex, note) -- deliberately tool-friendly, so the JSON can be
 transformed into pcap/Wireshark, dropped into pandas, etc., rather than being
 an insular format. Replay only needs the inbound events; the full log
 (including emitted intentions) is kept for inspection.
+
+Two fields exist for replay rather than for reading: ``raw_hex`` is the
+exact payload bytes (type/seq/payload_hex are a decoded view, and cannot
+represent a frame type the protocol does not know), and ``fed`` on an rx
+record says whether the engine was actually given that frame.
 
 
 **Constructor:** `EventLog(self, records: 'list' = <factory>) -> None`
@@ -8847,10 +9079,11 @@ Load a log saved by save().
 | `path` | `str | os.PathLike[str]` | *required* |
 
 
-#### `record(self, tick: 'int', station: 'str', direction: 'str', payload: 'bytes | None' = None, crc_ok: 'bool | None' = None, note: 'str' = '') -> 'None'`
+#### `record(self, tick: 'int', station: 'str', direction: 'str', payload: 'bytes | None' = None, crc_ok: 'bool | None' = None, note: 'str' = '', fed: 'bool | None' = None) -> 'None'`
 
 Append one structured event record. payload is the protocol payload
-bytes (decoded into type/seq for readability).
+bytes (decoded into type/seq for readability, and kept verbatim as
+raw_hex). fed: for an rx record, whether the engine was given it.
 
 | Parameter | Type | Default |
 |---|---|---|
@@ -8860,6 +9093,7 @@ bytes (decoded into type/seq for readability).
 | `payload` | `bytes | None` | `None` |
 | `crc_ok` | `bool | None` | `None` |
 | `note` | `str` | `''` |
+| `fed` | `bool | None` | `None` |
 
 
 #### `save(self, path: 'str | os.PathLike[str]') -> 'str'`
@@ -8912,8 +9146,15 @@ Args:
         per-block behavior, which is only correct when the caller
         delivers burst-aligned segments (e.g. via find_bursts, or the
         whole-buffer LoopbackSink loop). A frame that falls entirely
-        inside the overlap can be found twice; that is safe here -- ARQ
-        duplicate detection (sequence numbers) exists for exactly this.
+        inside the overlap would be found again on the next call; those
+        repeats are recognized (the carried tail is demodulated on its
+        own to see which frames it already holds) and dropped once each,
+        so the engine sees every received frame exactly once. That
+        matters: sequence numbers wrap, so a stale ACK found a second
+        time could acknowledge a NEW frame reusing its number. A genuine
+        retransmission with identical bytes arrives in new samples and is
+        still delivered. The cost is one extra demodulate() of the tail
+        per call.
 
 
 **Constructor:** `LiveLink(self, engine: 'ARQ', sink: 'TXSink', modulate: 'Callable[[bytes], np.ndarray]', demodulate: 'Callable[[np.ndarray], list[dict[str, Any]]]', log: 'EventLog | None' = None, station: 'str' = 'A', carry_samples: 'int' = 0) -> 'None'`
@@ -9041,6 +9282,12 @@ transmission.
 Only the rx events (and ticks) drive the engine; tx records in the log were
 the *output* of the original run and are recomputed here. This is the
 zero-TX demo path: load a saved exchange and watch the protocol re-derive it.
+
+The engine is given exactly what the live engine was given: the recorded
+payload bytes, and only the frames the live driver actually fed it (a
+frame with a bad CRC or too short for a header is logged but not fed).
+Logs written before raw_hex/fed were recorded replay from the decoded
+fields, as they always did.
 
 
 **Parameters:**

@@ -82,7 +82,7 @@ def test_template_source_satisfies_iqsource():
 
 
 def test_template_sink_satisfies_txsink_and_is_guarded():
-    sink = tmpl.TemplateSDRSink(103.7e6, 2e6)
+    sink = tmpl.TemplateSDRSink(2e6, 103.7e6)
     assert isinstance(sink, TXSink)
     assert sink.armed is False
     try:

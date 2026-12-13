@@ -51,19 +51,19 @@ def _tone(f_hz, n=4096, fs=FS):
 @pytest.mark.parametrize("lo,hi", [(0.0, 1e3), (2e3, 1e3), (1e3, FS)])
 def test_design_bandpass_rejects_bad_band(lo, hi):
     with pytest.raises(ValueError, match="need 0 <"):
-        design_bandpass(lo, hi, FS)
+        design_bandpass(FS, lo, hi)
 
 
 @pytest.mark.parametrize("cutoff", [0.0, -1.0, FS / 2, FS])
 def test_design_highpass_rejects_cutoff_outside_nyquist(cutoff):
     with pytest.raises(ValueError, match="cutoff"):
-        design_highpass(cutoff, FS)
+        design_highpass(FS, cutoff)
 
 
 def test_fir_apply_centered_complex_filters_each_rail():
     # A zero-phase ("same") convolution of a tone through a lowpass that
     # passes it must return the tone itself, as complex64, same length.
-    taps = design_lowpass(100e3, FS, num_taps=31)
+    taps = design_lowpass(FS, 100e3, num_taps=31)
     x = _tone(10e3, n=512)
     y = fir_apply_centered(x, taps)
     assert y.dtype == np.complex64 and y.shape == x.shape
@@ -99,12 +99,20 @@ def test_channelize_bank_always_returns_the_triple():
 
 
 def test_channelize_bank_oversampled_short_input_and_shape():
-    # fewer than N samples: no frame at all, at the oversampled rate
-    chans, rate, cf = channelize_bank(np.ones(3, dtype=np.complex64), FS, 4, decim=2)
+    ones = lambda n: np.ones(n, dtype=np.complex64)   # noqa: E731
+    # the causal bank (compensate_delay=False) needs a full block of N samples
+    # per frame. Fewer than N: no frame at all, at the oversampled rate
+    chans, rate, cf = channelize_bank(ones(3), FS, 4, decim=2, compensate_delay=False)
     assert chans.shape == (4, 0) and rate == pytest.approx(FS / 2) and len(cf) == 4
     # exactly N samples: one frame; N + decim: two
-    assert channelize_bank(np.ones(4, dtype=np.complex64), FS, 4, decim=2)[0].shape == (4, 1)
-    assert channelize_bank(np.ones(6, dtype=np.complex64), FS, 4, decim=2)[0].shape == (4, 2)
+    assert channelize_bank(ones(4), FS, 4, decim=2, compensate_delay=False)[0].shape == (4, 1)
+    assert channelize_bank(ones(6), FS, 4, decim=2, compensate_delay=False)[0].shape == (4, 2)
+    # the delay-compensated bank (the default) has one frame per `decim`
+    # input samples, like decimate: ceil(n / decim)
+    chans, rate, cf = channelize_bank(ones(3), FS, 4, decim=2)
+    assert chans.shape == (4, 2) and rate == pytest.approx(FS / 2) and len(cf) == 4
+    assert channelize_bank(ones(0), FS, 4, decim=2)[0].shape == (4, 0)
+    assert channelize_bank(ones(6), FS, 4, decim=2)[0].shape == (4, 3)
 
 
 # -- calibrate ---------------------------------------------------------------

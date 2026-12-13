@@ -41,6 +41,9 @@ def write_wav(
 
     Returns the path written.
     """
+    if np.iscomplexobj(audio):
+        raise TypeError("write_wav expects real audio, got complex input "
+                        "(demodulate first, or take .real deliberately)")
     audio = np.asarray(audio, dtype=np.float64)
     if audio.size == 0:
         raise ValueError("audio is empty; nothing to write")
@@ -50,7 +53,10 @@ def write_wav(
         raise ValueError(f"headroom must be in (0, 1], got {headroom}")
     if not 0 < percentile <= 100.0:
         raise ValueError(f"percentile must be in (0, 100], got {percentile}")
-    if int(sample_rate) <= 0:
+    # rounded, not truncated: a rate computed as fs / decim can land a hair
+    # under the integer (47999.99999 must be written as 48000, not 47999)
+    rate = int(round(float(sample_rate)))
+    if rate <= 0:
         raise ValueError(f"sample_rate must be positive, got {sample_rate}")
 
     # Mono is a 1-D array; stereo is (N, 2) -- e.g. from fm_stereo_decode
@@ -81,7 +87,7 @@ def write_wav(
     with wave.open(str(path), "wb") as w:
         w.setnchannels(channels)
         w.setsampwidth(2)
-        w.setframerate(int(sample_rate))
+        w.setframerate(rate)
         # wave expects interleaved frames; a (N, 2) array is already
         # L,R,L,R... in row-major order, so ravel gives the right layout.
         w.writeframes(pcm.tobytes())

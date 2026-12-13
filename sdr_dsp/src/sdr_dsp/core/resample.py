@@ -54,7 +54,12 @@ def _resample_poly_direct(iq: Any, up: int, down: int, taps: np.ndarray) -> np.n
 
 
 def resample_poly(
-    iq: Any, up: int, down: int, half_len: int = 10, window: str = "hamming"
+    iq: Any,
+    up: int,
+    down: int,
+    half_len: int = 10,
+    window: str = "hamming",
+    compensate_delay: bool = True,
 ) -> np.ndarray:
     """Rational resample by up/down. OUR implementation (polyphase).
 
@@ -79,6 +84,14 @@ def resample_poly(
                once silently became a 2x resample. For an arbitrary ratio pick
                an integer pair (e.g. 27/10) or use decimate()/interpolate().
     half_len:  controls filter length / quality.
+    compensate_delay: True (default) removes the anti-alias filter's group
+               delay, so output sample m lines up with input time
+               m * down / up. False gives the causal filter's output instead,
+               as a real-time filter would produce it: the same samples, later
+               by half_len * max(up, down) / up INPUT samples (for decimate by
+               D that is half_len * D input samples, i.e. half_len output
+               samples). The output length is the same either way, so with
+               False the last part of the signal falls off the end.
     """
     for name, v in (("up", up), ("down", down)):
         if isinstance(v, bool) or v != int(v):
@@ -100,10 +113,10 @@ def resample_poly(
     dtype = np.complex64 if cplx else np.float64
     out_len = int(np.ceil(n * up / down))
     taps = _antialias_taps(up, down, half_len=half_len, window=window)
-    delay = (len(taps) - 1) // 2
+    delay = (len(taps) - 1) // 2 if compensate_delay else 0
 
     # Output m is the zero-stuffed/filtered sample at high-rate index
-    #     j = m*down + delay      (delay compensation folded in)
+    #     j = m*down + delay      (delay compensation folded in; 0 = causal)
     # and that sample is  sum_k taps[k] * ups[j - k], where ups[i] is non-zero
     # only when i % up == 0, with ups[i] = iq[i // up]. Writing j = q*up + p
     # (p = j % up is the output's PHASE), the surviving terms are k = p + i*up:
@@ -135,13 +148,29 @@ def resample_poly(
     return out
 
 
-def decimate(iq: Any, factor: int, half_len: int = 10) -> np.ndarray:
-    """Lowpass then keep every ``factor``-th sample. OUR code (via resample)."""
+def decimate(
+    iq: Any, factor: int, half_len: int = 10, compensate_delay: bool = True
+) -> np.ndarray:
+    """Lowpass then keep every ``factor``-th sample. OUR code (via resample).
+
+    Delay: compensated by default -- output sample m is input time
+    m * factor. With compensate_delay=False the output is the causal
+    filter's, later by half_len output samples (see resample_poly).
+    """
     factor = positive_int("factor", factor)
-    return resample_poly(iq, 1, factor, half_len=half_len)
+    return resample_poly(iq, 1, factor, half_len=half_len,
+                         compensate_delay=compensate_delay)
 
 
-def interpolate(iq: Any, factor: int, half_len: int = 10) -> np.ndarray:
-    """Upsample by ``factor`` with interpolation filtering. OUR code."""
+def interpolate(
+    iq: Any, factor: int, half_len: int = 10, compensate_delay: bool = True
+) -> np.ndarray:
+    """Upsample by ``factor`` with interpolation filtering. OUR code.
+
+    Delay: compensated by default -- output sample m * factor is input
+    sample m. With compensate_delay=False the output is the causal filter's,
+    later by half_len input samples (see resample_poly).
+    """
     factor = positive_int("factor", factor)
-    return resample_poly(iq, factor, 1, half_len=half_len)
+    return resample_poly(iq, factor, 1, half_len=half_len,
+                         compensate_delay=compensate_delay)

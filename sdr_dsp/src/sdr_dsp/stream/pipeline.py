@@ -58,7 +58,7 @@ class Pipeline:
 
         pipe = (Pipeline(source)
                 .add(StreamingFIR(taps), "filter")
-                .add(StreamingFMDemod(75000, fs), "demod")
+                .add(StreamingFMDemod(fs, 75000), "demod")
                 .tap(lambda b: meter.update(b)))      # live peek, flow unchanged
         audio = pipe.run()                            # or run(sink=write_audio)
 
@@ -209,6 +209,14 @@ class Pipeline:
         the same sample count as the whole-record function. Stopping early via
         ``max_blocks`` does NOT flush: the stream was cut, not ended.
 
+        Exactly ``max_blocks`` blocks are pulled from the source -- the limit
+        is checked before asking for the next block, so nothing is taken from
+        a live source and thrown away, and a second ``run`` carries on with
+        the very next block. It follows that a finite source holding exactly
+        ``max_blocks`` blocks counts as cut (the run cannot know it was the
+        end without pulling one more) and is not flushed; call ``flush()``
+        yourself if you know the stream is over.
+
         Returns the result list (or None if a sink was given); if profile,
         returns (results_or_None, PipelineStats).
         """
@@ -218,10 +226,17 @@ class Pipeline:
             stats.per_stage_seconds.setdefault(st.name, 0.0)
 
         exhausted = True
-        for bi, block in enumerate(self.source.blocks()):
+        blocks = iter(self.source.blocks())
+        bi = 0
+        while True:
             if max_blocks is not None and bi >= max_blocks:
                 exhausted = False
                 break
+            try:
+                block = next(blocks)
+            except StopIteration:
+                break
+            bi += 1
             stats.blocks += 1
             stats.samples_in += len(block)
             x = block
@@ -260,9 +275,16 @@ class Pipeline:
         the stages' look-ahead when the source is exhausted (not when cut by
         ``max_blocks``) and yields any tail as a final block.
         """
-        for bi, block in enumerate(self.source.blocks()):
+        blocks = iter(self.source.blocks())
+        bi = 0
+        while True:
             if max_blocks is not None and bi >= max_blocks:
-                return
+                return                  # cut before pulling another block
+            try:
+                block = next(blocks)
+            except StopIteration:
+                break
+            bi += 1
             yield self.process_block(block)
         yield from self.flush()
 

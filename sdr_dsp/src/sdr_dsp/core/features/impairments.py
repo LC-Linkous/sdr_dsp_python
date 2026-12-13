@@ -59,6 +59,8 @@ def iq_image_ratio(iq: np.ndarray) -> float:
         Non-negative image ratio. ~0 for a balanced signal; grows with imbalance.
     """
     r = np.asarray(iq, dtype=np.complex128)
+    if r.size == 0:
+        return 0.0                          # nothing to estimate from
     power = np.mean(np.abs(r) ** 2)
     if power == 0.0:
         return 0.0
@@ -210,7 +212,8 @@ def estimate_phase_noise_variance(
     Returns
     -------
     float
-        Phase-error variance in rad^2.
+        Phase-error variance in rad^2. NaN when there is nothing to measure
+        (no samples, or a single sample with no ``reference``).
 
     Notes
     -----
@@ -229,6 +232,8 @@ def estimate_phase_noise_variance(
         feature, not a device feature.
     """
     r = np.asarray(iq, dtype=np.complex128)
+    if r.size == 0 or (reference is None and r.size < 2):
+        return float("nan")
     if reference is not None:
         ref = np.asarray(reference, dtype=np.complex128)
         err = np.angle(r * np.conj(ref))

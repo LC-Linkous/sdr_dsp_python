@@ -47,6 +47,11 @@ class EventLog:
     transformed into pcap/Wireshark, dropped into pandas, etc., rather than being
     an insular format. Replay only needs the inbound events; the full log
     (including emitted intentions) is kept for inspection.
+
+    Two fields exist for replay rather than for reading: ``raw_hex`` is the
+    exact payload bytes (type/seq/payload_hex are a decoded view, and cannot
+    represent a frame type the protocol does not know), and ``fed`` on an rx
+    record says whether the engine was actually given that frame.
     """
     records: list = field(default_factory=list)
 
@@ -58,12 +63,17 @@ class EventLog:
         payload: bytes | None = None,
         crc_ok: bool | None = None,
         note: str = "",
+        fed: bool | None = None,
     ) -> None:
         """Append one structured event record. payload is the protocol payload
-        bytes (decoded into type/seq for readability)."""
+        bytes (decoded into type/seq for readability, and kept verbatim as
+        raw_hex). fed: for an rx record, whether the engine was given it."""
         rec: dict[str, Any] = {"tick": tick, "station": station, "dir": direction,
                                "note": note}
+        if fed is not None:
+            rec["fed"] = bool(fed)
         if payload is not None:
+            rec["raw_hex"] = bytes(payload).hex()
             try:
                 ftype, seq, data = unpack_payload(payload)
                 rec["type"] = type_name(ftype)
@@ -78,14 +88,15 @@ class EventLog:
 
     def save(self, path: str | os.PathLike[str]) -> str:
         """Write the log as indented JSON."""
-        with open(path, "w") as f:
-            json.dump({"records": self.records}, f, indent=2)
+        text = json.dumps({"records": self.records}, indent=2)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
         return str(path)
 
     @classmethod
     def load(cls, path: str | os.PathLike[str]) -> EventLog:
         """Load a log saved by save()."""
-        with open(path, "r") as f:
+        with open(path, "r", encoding="utf-8") as f:
             d = json.load(f)
         return cls(records=d.get("records", []))
 
@@ -106,7 +117,7 @@ def _deliver(
 ) -> list[tuple[str, Intent]]:
     """Route one engine's tx intentions to the other engine as rx events,
     passing each through `transport` (which may drop/corrupt). Non-tx intentions
-    are logged/collected. Returns (delivered_payloads, app_outputs)."""
+    are logged/collected. Returns the app outputs as (station, intent) pairs."""
     app_outputs: list[tuple[str, Intent]] = []
     for intent in intents:
         kind = intent[0]
@@ -117,7 +128,7 @@ def _deliver(
             if out_payload is not None:
                 # arrives at the destination as an rx event
                 log.record(tick, _other(src_station), "rx",
-                           payload=out_payload, crc_ok=ok)
+                           payload=out_payload, crc_ok=ok, fed=True)
                 dst_engine.on_event(("rx", out_payload, ok))
             else:
                 log.record(tick, src_station, "drop", payload=payload,
@@ -229,10 +240,18 @@ def replay(log: EventLog, engine: ARQ, station: str) -> list[Intent]:
     Only the rx events (and ticks) drive the engine; tx records in the log were
     the *output* of the original run and are recomputed here. This is the
     zero-TX demo path: load a saved exchange and watch the protocol re-derive it.
+
+    The engine is given exactly what the live engine was given: the recorded
+    payload bytes, and only the frames the live driver actually fed it (a
+    frame with a bad CRC or too short for a header is logged but not fed).
+    Logs written before raw_hex/fed were recorded replay from the decoded
+    fields, as they always did.
     """
     produced: list[Intent] = []
     for rec in log.records:
         if rec["dir"] == "rx" and rec["station"] == station:
+            if rec.get("fed") is False:
+                continue
             payload = _payload_from_record(rec)
             engine.on_event(("rx", payload, rec.get("crc_ok", True)))
             produced.extend(engine.poll())
@@ -244,6 +263,8 @@ def replay(log: EventLog, engine: ARQ, station: str) -> list[Intent]:
 
 def _payload_from_record(rec: dict[str, Any]) -> bytes:
     """Reconstruct the protocol payload bytes from a log record."""
+    if "raw_hex" in rec:
+        return bytes.fromhex(rec["raw_hex"])
     from .protocol import pack_payload, TYPE_DATA, TYPE_ACK, TYPE_NAK
     name_to_type = {"DATA": TYPE_DATA, "ACK": TYPE_ACK, "NAK": TYPE_NAK}
     ftype = name_to_type.get(rec.get("type", "DATA"), TYPE_DATA)
@@ -288,8 +309,15 @@ class LiveLink:
             per-block behavior, which is only correct when the caller
             delivers burst-aligned segments (e.g. via find_bursts, or the
             whole-buffer LoopbackSink loop). A frame that falls entirely
-            inside the overlap can be found twice; that is safe here -- ARQ
-            duplicate detection (sequence numbers) exists for exactly this.
+            inside the overlap would be found again on the next call; those
+            repeats are recognized (the carried tail is demodulated on its
+            own to see which frames it already holds) and dropped once each,
+            so the engine sees every received frame exactly once. That
+            matters: sequence numbers wrap, so a stale ACK found a second
+            time could acknowledge a NEW frame reusing its number. A genuine
+            retransmission with identical bytes arrives in new samples and is
+            still delivered. The cost is one extra demodulate() of the tail
+            per call.
     """
 
     def __init__(
@@ -310,6 +338,9 @@ class LiveLink:
         self.station = station
         self.carry_samples = int(carry_samples)
         self._carry = np.zeros(0, dtype=np.complex64)
+        # frames wholly inside the carried tail: already handled, due to be
+        # found once more at the start of the next call's buffer
+        self._carried_frames: list[tuple[bytes, bool]] = []
         self._tick = 0
 
     def pump(self) -> list[Intent]:
@@ -342,14 +373,23 @@ class LiveLink:
             iq = np.concatenate([self._carry, iq])
             self._carry = iq[-self.carry_samples:].copy()
         frames = self.demodulate(iq)
+        repeats = self._carried_frames
+        if self.carry_samples > 0:
+            self._carried_frames = [(bytes(f["payload"]), bool(f["crc_ok"]))
+                                    for f in self.demodulate(self._carry)]
         for f in frames:
             payload = f["payload"]
             crc_ok = f["crc_ok"]
+            key = (bytes(payload), bool(crc_ok))
+            if key in repeats:
+                repeats.remove(key)     # the tail's copy, handled last call
+                continue
+            fed = bool(crc_ok and len(payload) >= 2)
             if self.log is not None:
                 self.log.record(self._tick, self.station, "rx",
                                 payload=payload if crc_ok else None,
-                                crc_ok=crc_ok)
-            if crc_ok and len(payload) >= 2:
+                                crc_ok=crc_ok, fed=fed)
+            if fed:
                 self.engine.on_event(("rx", payload, True))
         return self.pump()
 

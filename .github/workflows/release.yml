@@ -17,7 +17,9 @@
 #   * the suite, ruff and mypy run once more on the tagged commit -- tags are
 #     cut from a green main, but this is the commit that ships;
 #   * the built wheel and sdist pass `twine check` (PyPI's own metadata rules)
-#     and contain only the package (no sample_data/, examples/, tools/).
+#     and contain only the package (no sample_data/, examples/, tools/);
+#   * the built wheel is installed alone and smoke-tested (tools/smoke_wheel.py);
+#   * when publishing: the tagged commit must be on main.
 #
 # How it authenticates: PyPI "trusted publishing" (OIDC). There is no API
 # token anywhere in this repo or its secrets. ONE-TIME SETUP on pypi.org,
@@ -33,7 +35,11 @@ name: release
 
 on:
   push:
-    tags: ["v*"]
+    # Version tags only. The raw-capture assets live on a release tagged
+    # vX.Y.Z-captures (tools/fetch_sample_data.py); creating it pushes a tag
+    # that "v*" alone would match, starting a release run that then fails the
+    # version check on release day.
+    tags: ["v*", "!v*-captures"]
   workflow_dispatch:
     inputs:
       ref:
@@ -56,10 +62,17 @@ env:
 permissions:
   contents: read
 
+# One release run per ref at a time; a second trigger waits rather than
+# racing the first to PyPI.
+concurrency:
+  group: release-${{ github.event_name == 'workflow_dispatch' && inputs.ref || github.ref_name }}
+  cancel-in-progress: false
+
 jobs:
   build:
     name: verify and build
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: sdr_dsp
@@ -67,6 +80,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ env.RELEASE_REF }}
+          fetch-depth: 0      # the "tag is on main" guard needs history
 
       - uses: astral-sh/setup-uv@v6
         with:
@@ -87,6 +101,18 @@ jobs:
               fi
               echo "::notice::rehearsal on '$RELEASE_REF' (not a tag): building $ver, publishing nothing" ;;
           esac
+          echo "VERSION=$ver" >> "$GITHUB_ENV"
+
+      - name: Publish guard (tag is on main)
+        if: env.PUBLISH == 'true'
+        working-directory: .
+        run: |
+          set -e
+          # what ships must be a commit that went through main's CI, not a tag
+          # on a side branch
+          git fetch -q origin main
+          git merge-base --is-ancestor HEAD origin/main || {
+            echo "::error::$RELEASE_REF ($(git rev-parse --short HEAD)) is not on main"; exit 1; }
 
       - name: Sync (locked)
         run: uv sync --locked --python 3.12
@@ -110,6 +136,11 @@ jobs:
           if [ -n "$bad" ]; then echo "::error::unexpected files in sdist:"; echo "$bad"; exit 1; fi
           ls -la dist/
 
+      - name: Smoke-test the wheel that will be uploaded
+        # The suite above ran against the editable install. This installs the
+        # built wheel alone (numpy + scipy only) and runs real work through it.
+        run: uv run --isolated --no-project --python 3.12 --with dist/*.whl python tools/smoke_wheel.py "$VERSION"
+
       - uses: actions/upload-artifact@v4
         with:
           name: dist
@@ -123,6 +154,7 @@ jobs:
     # build job has already refused publish=true on a non-tag ref).
     if: github.event_name == 'push' || inputs.publish == true
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     environment:
       name: pypi
       url: https://pypi.org/project/sdr-dsp/
@@ -140,6 +172,11 @@ jobs:
         with:
           packages-dir: dist/
           print-hash: true
+          # A manual run is the retry path: if an earlier run uploaded to PyPI
+          # and then failed attaching the GitHub release, PyPI would refuse
+          # the same files and the attach step would never be reached. A tag
+          # push stays strict, so a version reused by mistake still fails.
+          skip-existing: ${{ github.event_name == 'workflow_dispatch' }}
 
       - name: Attach artifacts to the GitHub release
         uses: softprops/action-gh-release@v2

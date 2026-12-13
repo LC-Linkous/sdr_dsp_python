@@ -56,7 +56,8 @@ from __future__ import annotations
 from collections import deque
 from typing import Any
 
-from .protocol import (TYPE_DATA, TYPE_ACK, pack_payload, unpack_payload,
+from .protocol import (MAX_MESSAGE_BYTES, TYPE_DATA, TYPE_ACK, pack_payload,
+                       unpack_payload,
                        SEQ_MOD_MAX)
 
 
@@ -133,8 +134,16 @@ class ARQ:
         """Queue a message for reliable delivery (an application event).
 
         Raises RuntimeError once the link has failed (a frame exhausted its
-        retries); call reset() on both ends to start a fresh session.
+        retries); call reset() on both ends to start a fresh session. Raises
+        ValueError for a message longer than MAX_MESSAGE_BYTES (253): it
+        cannot fit in one frame, and queueing it would leave it "in flight"
+        forever -- never transmitted, retried until the link failed.
         """
+        data = bytes(data)
+        if len(data) > MAX_MESSAGE_BYTES:
+            raise ValueError(
+                f"message is {len(data)} bytes; one frame carries at most "
+                f"{MAX_MESSAGE_BYTES} -- split it across several send() calls")
         if self.failed:
             raise RuntimeError(
                 f"ARQ link failed (seq {self.failed_seq} exhausted "

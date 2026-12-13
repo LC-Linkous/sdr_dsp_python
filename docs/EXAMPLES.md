@@ -127,6 +127,7 @@ library; see §13 of [`sdr_dsp_REFERENCE.md`](sdr_dsp_REFERENCE.md).)
 |---|---|---|
 | `hackrf_capture.py` | The capture helper — implements the `IQSource` protocol from outside the library. The reference for wiring in any SDR. Not run directly; imported by the live examples. | HW |
 | `hackrf_sink.py` | The transmit mirror of `hackrf_capture.py` — implements the `TXSink` protocol from outside the library, so the core can transmit through a HackRF without knowing about it. Pair with the LiveLink driver to run ARQ over real radio. **Read the in-file transmit warning before keying up.** | HW |
+| `hackrf_probe.py` | The HackRF version of `sdr_dsp.sources.probe`: short measurement captures through a temporary file, not a pipe, with the `lna, vga, amp` signature. Imported by the live examples and the collection tools; run it directly for a health check of one frequency (`--freq 98.5e6`, optionally `--search-gain`). | HW |
 | `live_433_capture.py` | Capture a 433 MHz burst (e.g. a key fob) and save it for the OOK/FSK decoders to run on offline. | HW |
 | `live_fm_listen.py` | Tune an FM station and play it through your speakers in real time. | HW, audio |
 | `live_spectrum.py` | Live spectrum display from the HackRF — "what's on this frequency right now?" | HW, plot |

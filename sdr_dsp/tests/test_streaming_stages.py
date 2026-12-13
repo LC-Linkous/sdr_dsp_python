@@ -56,7 +56,7 @@ def fm_iq():
 # --- FIR ------------------------------------------------------------------
 
 def test_streaming_fir_matches_whole_record_complex(fm_iq):
-    taps = design_lowpass(30e3, FS, num_taps=129)
+    taps = design_lowpass(FS, 30e3, num_taps=129)
     ref = fir_apply(fm_iq, taps)
     got = _run(StreamingFIR(taps), fm_iq)
     assert got.shape == ref.shape
@@ -66,13 +66,13 @@ def test_streaming_fir_matches_whole_record_complex(fm_iq):
 def test_streaming_fir_matches_whole_record_real():
     rng = np.random.default_rng(1)
     x = rng.standard_normal(12_345)
-    taps = design_lowpass(5e3, 48e3, num_taps=101)
+    taps = design_lowpass(48e3, 5e3, num_taps=101)
     np.testing.assert_allclose(_run(StreamingFIR(taps), x), fir_apply(x, taps),
                                atol=1e-12)
 
 
 def test_streaming_fir_blocks_shorter_than_filter(fm_iq):
-    taps = design_lowpass(30e3, FS, num_taps=257)
+    taps = design_lowpass(FS, 30e3, num_taps=257)
     got = _run(StreamingFIR(taps), fm_iq, sizes=[5, 17, 40])
     np.testing.assert_allclose(got, fir_apply(fm_iq, taps), atol=2e-6)
 
@@ -81,7 +81,7 @@ def test_streaming_fir_carries_history_across_a_dtype_change(fm_iq):
     # a source that hands over complex64 then complex128 is a caller-side
     # event, not a new stream; the delay line used to be silently ZEROED on
     # the dtype change, which put a filter-length click at the switch
-    taps = design_lowpass(30e3, FS, num_taps=129)
+    taps = design_lowpass(FS, 30e3, num_taps=129)
     ref = fir_apply(fm_iq, taps)
     stage = StreamingFIR(taps)
     a = stage(fm_iq[:5000].astype(np.complex64))
@@ -97,7 +97,7 @@ def test_streaming_fir_carries_history_across_a_dtype_change(fm_iq):
 
 def test_stateless_fir_per_block_is_actually_wrong(fm_iq):
     """The reason the stage exists: the naive pattern fails this same check."""
-    taps = design_lowpass(30e3, FS, num_taps=129)
+    taps = design_lowpass(FS, 30e3, num_taps=129)
     naive = np.concatenate([fir_apply(b, taps) for b in _blocks(fm_iq)])
     assert not np.allclose(naive, fir_apply(fm_iq, taps), atol=1e-3)
 
@@ -121,7 +121,7 @@ def test_streaming_decimator_survives_blocks_smaller_than_factor():
 
 def test_streaming_mixer_is_phase_continuous(fm_iq):
     ref = frequency_shift(fm_iq, FS, -37_500.0)
-    got = _run(StreamingMixer(-37_500.0, FS), fm_iq)
+    got = _run(StreamingMixer(FS, -37_500.0), fm_iq)
     np.testing.assert_allclose(got, ref, atol=5e-6)
 
 
@@ -136,7 +136,7 @@ def test_naive_mixer_per_block_has_phase_steps(fm_iq):
 
 def test_streaming_fm_demod_matches_whole_record(fm_iq):
     ref = fm_demod(fm_iq, FS, 20e3)
-    got = _run(StreamingFMDemod(20e3, FS), fm_iq)
+    got = _run(StreamingFMDemod(FS, 20e3), fm_iq)
     assert got.shape == ref.shape        # whole record is one shorter than input
     np.testing.assert_allclose(got, ref, atol=1e-9)
 
@@ -148,7 +148,7 @@ def test_streaming_fm_demod_raw_radians(fm_iq):
 
 def test_streaming_fm_demod_no_seam_spike(fm_iq):
     """A missing carry shows up as one wild sample per block boundary."""
-    got = _run(StreamingFMDemod(20e3, FS), fm_iq)
+    got = _run(StreamingFMDemod(FS, 20e3), fm_iq)
     assert np.max(np.abs(got)) < 2.0     # message peaks ~1.3 of deviation
 
 
@@ -204,7 +204,7 @@ def test_streaming_deemphasis_other_tau():
 # --- reset + pipeline integration -----------------------------------------
 
 def test_reset_forgets_history(fm_iq):
-    taps = design_lowpass(30e3, FS, num_taps=65)
+    taps = design_lowpass(FS, 30e3, num_taps=65)
     st = StreamingFIR(taps)
     st(fm_iq[:5000])
     st.reset()
@@ -216,7 +216,7 @@ def test_full_fm_chain_in_a_pipeline_matches_whole_record(fm_iq):
     """The recommended live pattern, end to end: filter -> decimate -> demod
     -> resample, as Pipeline stages, equals the same chain on the whole record."""
     dec = 4
-    taps = design_lowpass(30e3, FS, num_taps=101)
+    taps = design_lowpass(FS, 30e3, num_taps=101)
     inter = FS / dec
 
     whole = fir_apply(fm_iq, taps)[::dec]
@@ -227,7 +227,7 @@ def test_full_fm_chain_in_a_pipeline_matches_whole_record(fm_iq):
     pipe = (Pipeline(ArraySource(fm_iq, FS, block_size=3333))
             .add(StreamingFIR(taps), "channel")
             .add(StreamingDecimator(dec), "decimate")
-            .add(StreamingFMDemod(20e3, inter), "fm_demod")
+            .add(StreamingFMDemod(inter, 20e3), "fm_demod")
             .add(rs, "audio"))
     out = [b for b in pipe.run() if b.size]
     out.append(rs.flush())

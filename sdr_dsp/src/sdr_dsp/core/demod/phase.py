@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import Any
 
 import numpy as np
+from .. import _validate as _v
 
 
 def instantaneous_phase(iq: Any, unwrap: bool = True) -> np.ndarray:
@@ -34,6 +35,8 @@ def instantaneous_frequency(iq: Any, sample_rate: float | None = None) -> np.nda
     Returns radians/sample, or Hz if sample_rate is given. Output length is
     len(iq) - 1 (one difference per adjacent pair).
     """
+    if sample_rate is not None:
+        _v.positive("sample_rate", sample_rate)
     iq = np.asarray(iq, dtype=np.complex64)
     if len(iq) < 2:
         return np.zeros(0, dtype=np.float64)

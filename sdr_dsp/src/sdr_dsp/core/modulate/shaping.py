@@ -26,6 +26,10 @@ def rrc_taps(sps: int, span_symbols: int = 8, beta: float = 0.35) -> np.ndarray:
     Returns the normalized tap array. Used on BOTH ends: shape on transmit,
     matched-filter with the same taps on receive (root * root = raised cosine,
     the zero-ISI pulse).
+
+    The tap count is always odd, so there is a tap at t = 0 and shaped symbols
+    land on the sampling grid: sps * span_symbols + 1 taps, or one more when
+    sps * span_symbols is odd.
     """
     if sps != int(sps) or int(sps) < 1:
         # rrc_taps(0.35, 8, 8) -- beta in the sps slot -- used to become
@@ -37,7 +41,8 @@ def rrc_taps(sps: int, span_symbols: int = 8, beta: float = 0.35) -> np.ndarray:
     if int(span_symbols) < 1:
         raise ValueError(f"span_symbols must be >= 1, got {span_symbols!r}")
     sps = int(sps)
-    N = span_symbols * sps
+    N = int(span_symbols) * sps
+    N += N % 2       # odd sps*span would give an even tap count with no t=0 tap
     t = (np.arange(N + 1) - N / 2) / sps   # in symbol periods
     taps = np.zeros_like(t)
     for i, ti in enumerate(t):
@@ -79,5 +84,8 @@ def pulse_shape(symbols: Any, sps: int, span_symbols: int = 8, beta: float = 0.3
     """
     taps = rrc_taps(sps, span_symbols, beta)
     up = upsample(symbols, sps)
-    shaped = np.convolve(up, taps, mode="same")
+    # centered convolution, cut to exactly len(up) (numpy's "same" would return
+    # the filter's length for an input shorter than the filter)
+    start = (len(taps) - 1) // 2
+    shaped = np.convolve(up, taps, mode="full")[start:start + len(up)]
     return shaped.astype(np.complex64)

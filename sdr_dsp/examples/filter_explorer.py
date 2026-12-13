@@ -62,13 +62,13 @@ def main():
 
     # design the chosen filter
     if args.type == "lowpass":
-        taps = design_lowpass(args.cutoff, fs, num_taps=args.taps)
+        taps = design_lowpass(fs, args.cutoff, num_taps=args.taps)
         desc = f"lowpass @ {args.cutoff/1e3:g} kHz"
     elif args.type == "bandpass":
-        taps = design_bandpass(args.low, args.high, fs, num_taps=args.taps)
+        taps = design_bandpass(fs, args.low, args.high, num_taps=args.taps)
         desc = f"bandpass {args.low/1e3:g}-{args.high/1e3:g} kHz"
     else:
-        taps = design_highpass(args.cutoff, fs, num_taps=args.taps)
+        taps = design_highpass(fs, args.cutoff, num_taps=args.taps)
         desc = f"highpass @ {args.cutoff/1e3:g} kHz"
 
     filtered = fir_apply(iq, taps)

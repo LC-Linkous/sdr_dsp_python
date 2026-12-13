@@ -167,7 +167,7 @@ def test_band_presets_are_well_formed():
         missing = required - set(band)
         assert not missing, f"{name} missing {missing}"
         assert 1e6 <= band["center"] <= 6e9, f"{name} center out of range"
-        assert 0 < band["channel_bw_hz"] < band["sample_rate"] / 2, (
+        assert 0 < band["channel_bw_hz"] < band["sample_rate"], (
             f"{name} channel_bw_hz must fit inside the captured span")
 
 

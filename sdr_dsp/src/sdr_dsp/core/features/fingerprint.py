@@ -21,6 +21,7 @@ from .impairments import (
     iq_image_ratio,
 )
 from .evm import EVM_FEATURE_NAMES, error_vector, evm_stats
+from .. import _validate as _v
 
 __all__ = ["FEATURE_NAMES", "fingerprint_vector"]
 
@@ -82,6 +83,7 @@ def fingerprint_vector(
         ``vector`` is float64 of length ``len(FEATURE_NAMES)``; ``names`` is
         :data:`FEATURE_NAMES`.
     """
+    _v.positive("sample_rate", sample_rate)
     iq = np.asarray(iq, dtype=np.complex64)
 
     img_ratio = iq_image_ratio(iq)

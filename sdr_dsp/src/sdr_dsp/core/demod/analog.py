@@ -14,6 +14,7 @@ from scipy import signal as _sig
 
 from .phase import instantaneous_frequency
 from .._validate import positive
+from .. import _validate as _v
 
 
 def fm_demod(
@@ -32,6 +33,8 @@ def fm_demod(
     in that case -- the caller then had audio ~1e5 times too quiet and no
     indication why.
     """
+    if sample_rate is not None:
+        _v.positive("sample_rate", sample_rate)
     if (deviation_hz is None) != (sample_rate is None):
         raise ValueError(
             "fm_demod: pass BOTH deviation_hz and sample_rate (scaled output) "
@@ -82,6 +85,7 @@ def ssb_demod(
 
     Returns the real demodulated audio.
     """
+    _v.positive("sample_rate", sample_rate)
     iq = np.asarray(iq, dtype=np.complex64)
     n = len(iq)
     if n == 0:
@@ -149,6 +153,10 @@ def deemphasis(audio: Any, sample_rate: float, tau_us: float = 75.0) -> np.ndarr
     initial conditions); StreamingDeemphasis carries the filter state across
     blocks.
     """
+    _v.positive("sample_rate", sample_rate)
+    if np.iscomplexobj(audio):
+        raise TypeError("deemphasis expects real audio (the output of a "
+                        "demodulator), got complex input")
     audio = np.asarray(audio, dtype=np.float64)
     if audio.size == 0:
         return audio
@@ -193,12 +201,15 @@ def fm_stereo_decode(
     composite rate (>= ~120 kHz so the 38 kHz subcarrier survives), BEFORE
     de-emphasis and audio resampling. Broadcast FM stereo carries:
 
-        composite = (L+R)  +  (L-R)*cos(2*w_p*t)  +  pilot*cos(w_p*t)  [+ RDS]
+        composite = (L+R)  +  (L-R)*sin(2*w_p*t)  +  pilot*sin(w_p*t)  [+ RDS]
 
     where w_p is the 19 kHz pilot. (L+R) is the mono sum at baseband (0-15
     kHz); (L-R) is a DSB-SC subcarrier centered at 38 kHz -- exactly twice the
     pilot, and phase-locked to it, which is the whole point of transmitting
-    the pilot. Decoding:
+    the pilot. The phase relationship is fixed by the broadcast standard
+    (47 CFR 73.322, ITU-R BS.450): the subcarrier crosses zero going positive
+    at every zero crossing of the pilot, i.e. sin(2wt) against sin(wt).
+    Decoding:
 
       1. Bandpass the pilot at 19 kHz.
       2. Double its phase to synthesize a UNIT-amplitude 38 kHz reference
@@ -207,7 +218,7 @@ def fm_stereo_decode(
          Phase-locking is what makes the coherent detection below work; a
          free-running 38 kHz oscillator would drift and scramble L-R.
       3. Coherent-detect the subcarrier: multiply the composite by the 38 kHz
-         reference and lowpass to the audio band. 2 * <mpx * cos(2wt)>
+         reference and lowpass to the audio band. 2 * <mpx * sin(2wt)>
          recovers (L-R).
       4. Lowpass the composite directly for (L+R).
       5. Matrix: L = ((L+R) + (L-R)) / 2, R = ((L+R) - (L-R)) / 2.
@@ -226,6 +237,15 @@ def fm_stereo_decode(
     ``fm_pilot_excess_db`` first when you need to know whether stereo is
     actually present rather than decoding unconditionally.
     """
+    _v.positive("sample_rate", sample_rate)
+    top_hz = 2.0 * float(pilot_hz) + float(audio_bw_hz)     # 53 kHz for broadcast FM
+    if sample_rate <= 2.0 * top_hz:
+        # below this the 38 kHz subcarrier is not in the composite at all (or
+        # is aliased), and the "decode" would be noise presented as stereo
+        raise ValueError(
+            f"sample_rate must be > {2.0 * top_hz:.0f} Hz to carry the stereo "
+            f"subcarrier (L-R extends to {top_hz:.0f} Hz), got {sample_rate!r}; "
+            "decode stereo at the composite rate, before resampling to audio")
     composite = np.asarray(composite, dtype=np.float64)
     if composite.size < 4:
         z = np.zeros(composite.size, dtype=np.float64)
@@ -246,12 +266,16 @@ def fm_stereo_decode(
     pilot_taps = int(sample_rate / 400) | 1          # ~odd, generous skirts
     audio_taps = int(sample_rate / 800) | 1
     pilot = fir_apply_centered(
-        composite, design_bandpass(pilot_hz - pilot_bw_hz / 2,
+        composite, design_bandpass(sample_rate, pilot_hz - pilot_bw_hz / 2,
                                    pilot_hz + pilot_bw_hz / 2,
-                                   sample_rate, num_taps=pilot_taps))
-    ref38 = np.cos(2.0 * _analytic_phase(pilot))     # unit-amp, phase-locked
+                                   num_taps=pilot_taps))
+    # The analytic phase of a sin(wt) pilot is wt - pi/2, so doubling it gives
+    # 2wt - pi and -sin(2wt - pi) = sin(2wt): the standard's subcarrier phase.
+    # (cos of the doubled phase is -cos(2wt), in quadrature with the
+    # subcarrier, and recovers almost none of L-R from a real broadcast.)
+    ref38 = -np.sin(2.0 * _analytic_phase(pilot))    # unit-amp, phase-locked
 
-    lp = design_lowpass(audio_bw_hz, sample_rate, num_taps=audio_taps)
+    lp = design_lowpass(sample_rate, audio_bw_hz, num_taps=audio_taps)
     sum_lr = fir_apply_centered(composite, lp)                # (L+R)
     dif_lr = 2.0 * fir_apply_centered(composite * ref38, lp)  # (L-R)
     left = (sum_lr + dif_lr) / 2.0
@@ -272,6 +296,7 @@ def dsb_sc_demod(iq: Any, sample_rate: float, bfo_hz: float = 0.0) -> np.ndarray
     SSB (one sideband): DSB-SC keeps both sidebands but drops the carrier.
     Returns the real demodulated message.
     """
+    _v.positive("sample_rate", sample_rate)
     iq = np.asarray(iq, dtype=np.complex64)
     if bfo_hz:
         n = len(iq)
@@ -331,4 +356,5 @@ def cw_decode(bits: Any, samples_per_symbol: float) -> str:
                 text.append(" ")
     if symbol:                             # flush trailing symbol
         text.append(_MORSE.get("".join(symbol), "?"))
-    return "".join(text)
+    # silence before the first or after the last character is not a word gap
+    return "".join(text).strip(" ")

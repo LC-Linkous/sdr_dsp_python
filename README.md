@@ -12,7 +12,8 @@ The installable project lives one level down in [`sdr_dsp/`](sdr_dsp/) (that is
 where `pyproject.toml` is). Run `uv` from there:
 
 ```bash
-cd sdr_dsp && uv sync        # (pip install sdr-dsp once the first PyPI release is cut)
+pip install sdr-dsp          # the library, from PyPI
+cd sdr_dsp && uv sync        # or a development checkout, with the tests and examples
 ```
 
 Hear a station from the shipped capture:
@@ -24,7 +25,7 @@ from sdr_dsp.io import load_iq
 iq, meta = load_iq("sample_data/fm_2Msps.iq")
 fs = meta["global"]["core:sample_rate"]
 iq = tune_to_baseband(iq, offset_hz=0.0, sample_rate=fs)   # capture is centered
-audio = fm_demod(fir_apply(iq, design_lowpass(100e3, fs)),
+audio = fm_demod(fir_apply(iq, design_lowpass(fs, 100e3)),
                  deviation_hz=75e3, sample_rate=fs)
 ```
 
@@ -33,8 +34,8 @@ audio = fm_demod(fir_apply(iq, design_lowpass(100e3, fs)),
 - [`sdr_dsp/README.md`](sdr_dsp/README.md) -- install, extras, and the quickstart.
 - [`docs/README.md`](docs/README.md) -- index of all the documentation.
 - [`docs/MODULATIONS.md`](docs/MODULATIONS.md) -- which schemes are covered and what "supported" means for each.
-- [`docs/EXAMPLES.md`](docs/EXAMPLES.md) -- catalog of the 47 example scripts and what each needs.
-- [`CONTRIBUTING.md`](CONTRIBUTING.md) -- bug reports, captures, and what kind of PR is welcome.
+- [`docs/EXAMPLES.md`](docs/EXAMPLES.md) -- catalog of the example scripts and what each needs.
+- [`CONTRIBUTING.md`](CONTRIBUTING.md) -- bug reports, captures, and why pull requests are closed for now.
 - [`CHANGELOG.md`](CHANGELOG.md) -- user-facing changes by version.
 
 ## Status

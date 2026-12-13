@@ -39,7 +39,7 @@ def to_2msps(iq, rate):
     decim = int(rate // 2e6)
     if decim <= 1:
         return iq, rate
-    taps = design_lowpass(0.45 * 2e6, rate, num_taps=8 * decim + 1)
+    taps = design_lowpass(rate, 0.45 * 2e6, num_taps=8 * decim + 1)
     return fir_apply(iq, taps)[len(taps)::decim], 2e6
 
 
@@ -69,7 +69,7 @@ def main():
         except Exception as e:                                # noqa: BLE001
             print(f"{rate / 1e6:9.0f} M | capture failed: {e}")
             continue
-        health = capture_health(iq, rate, channel_bw_hz=100e3)
+        health = capture_health(iq, rate, channel_bw_hz=200e3)
         p_native = fm_pilot_excess_db(iq, rate)
         dec, dec_rate = to_2msps(iq, rate)
         p_dec = fm_pilot_excess_db(dec, dec_rate)

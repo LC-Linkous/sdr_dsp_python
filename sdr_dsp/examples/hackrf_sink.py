@@ -40,7 +40,7 @@ class HackRFSink:
         armed:       must be True to actually transmit. Default False.
     """
 
-    def __init__(self, center_freq, sample_rate, *, tx_gain=20, armed=False):
+    def __init__(self, sample_rate, center_freq, *, tx_gain=20, armed=False):
         self.center_freq = float(center_freq)
         self.sample_rate = float(sample_rate)
         self.tx_gain = tx_gain
@@ -86,7 +86,7 @@ class HackRFSink:
 def demo():
     """Show that the sink wires into the protocol (without transmitting)."""
     from sdr_dsp.sinks import TXSink
-    sink = HackRFSink(433.92e6, 2e6)            # safe: not armed
+    sink = HackRFSink(2e6, 433.92e6)            # safe: not armed
     print(f"[*] {sink.__class__.__name__} satisfies TXSink protocol: "
           f"{isinstance(sink, TXSink)}")
     print("[*] constructing a sink is safe; transmit() is guarded by `armed` "

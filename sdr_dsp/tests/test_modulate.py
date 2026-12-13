@@ -107,14 +107,14 @@ def test_ook_roundtrip(bits):
 def test_fsk_roundtrip(bits):
     fs = 1e6
     sps = 50
-    iq = fsk_modulate(bits, sps, 50e3, fs)
+    iq = fsk_modulate(bits, fs, sps, 50e3)
     rec = fsk_demod(iq, fs)
     rec_bits = rec[sps // 2::sps][:len(bits)]   # sample mid-symbol
     assert np.mean(rec_bits != bits) == 0
 
 
 def test_fsk_constant_envelope(bits):
-    iq = fsk_modulate(bits, 20, 50e3, 1e6)
+    iq = fsk_modulate(bits, 1e6, 20, 50e3)
     assert np.allclose(np.abs(iq), 1.0, atol=1e-5)
 
 

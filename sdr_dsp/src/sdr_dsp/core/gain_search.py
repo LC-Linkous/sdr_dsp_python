@@ -254,7 +254,13 @@ def search_gain_model(
         for combo in model.frontend_grid():
             s = dict(settings)
             s.update(combo)
-            s[lvl.name] = steps[0]                    # score at min level
+            if lvl.role != "frontend":
+                # score at min level. Only when the level knob is a SEPARATE
+                # stage: on a one-knob radio the level stage IS the frontend
+                # stage being swept, and forcing it to its minimum here would
+                # probe the same setting once per step and score none of the
+                # others.
+                s[lvl.name] = steps[0]
             iq, c = take(s)
             if c >= clip:
                 continue                             # clipping: can't score SNR

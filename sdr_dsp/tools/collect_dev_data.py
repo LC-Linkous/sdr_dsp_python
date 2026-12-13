@@ -81,7 +81,9 @@ import numpy as np
 
 from sdr_dsp.core import (capture_health, fm_pilot_excess_db,
                           frequency_shift, search_gain)
-from sdr_dsp.sources.probe import probe_capture
+# The HackRF probe helper lives with the other HackRF adapters in examples/.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "examples"))
+from hackrf_probe import hackrf_probe_capture
 
 try:
     from hackrfpy import HackRF, load_iq
@@ -103,7 +105,7 @@ VGA_STEPS = list(range(0, 63, 2))
 TARGET_LO, TARGET_HI = 45.0, 110.0
 CLIP_COUNTS = 120.0
 
-FM_CHANNEL_BW = 100_000          # half-width used for carrier checks
+FM_CHANNEL_BW = 200_000          # full channel width for carrier checks
 
 
 # ---------------------------------------------------------------------------
@@ -281,8 +283,8 @@ def calibrate_gain(h, rate):
     def probe(lna, vga, amp):
         # File-path capture, NOT capture_array: the stdout-pipe path drops
         # samples on Windows and buries the pilot (sdr_dsp.sources.probe).
-        return probe_capture(h, STATION_HZ, rate, probe_n, lna=lna, vga=vga,
-                             amp=amp)
+        return hackrf_probe_capture(h, rate, STATION_HZ, probe_n, lna=lna, vga=vga,
+                                    amp=amp)
 
     r = search_gain(probe, lna_steps=LNA_STEPS, vga_steps=VGA_STEPS,
                     quality=lambda iq: fm_pilot_excess_db(iq, rate),

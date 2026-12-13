@@ -9,6 +9,159 @@ that have hooks, but have not been implemented yet.
 
 
 
+## 2026-12-13 — Pre-release cleanup: review fixes, simpler release, docs pruned
+
+An earlier pass had written a changelog and a regression-test file describing
+about 25 fixes that were never applied to the source: 111 of the new tests
+failed. Each one was reproduced against the code and then fixed, so the tests
+(now `tests/test_regressions.py`) pass.
+
+Behaviour that changed:
+
+- **`fm_stereo_decode`**: the 38 kHz reference was `cos(2 * pilot phase)`,
+  which is in quadrature with the subcarrier of a standard broadcast (pilot
+  sin(wt), L-R on sin(2wt); 47 CFR 73.322 / ITU-R BS.450). It is now
+  `-sin(2 * pilot phase)`. On the shipped 103.7 MHz capture the side/mono rms
+  ratio went from 0.20 to 0.45. The synthetic tests had built their multiplex
+  cos/cos, so they agreed with the bug; they and
+  `tools/make_synthetic_sample.py` now use the standard phase, and the
+  real-capture test requires 0.3.
+- **`symbol_sync`** samples from sample 0. It started one symbol in and
+  dropped the first symbol of every burst (200 bits sent, 199 back).
+- **`snr_db`** uses `add_noise`'s definition (total signal power over total
+  noise power; in-band power less the noise under it) and round-trips to
+  within 0.5 dB. It returned the in-band/out-of-band density ratio, which
+  read 8 to 20 dB high. Returns `-inf` when nothing is above the floor.
+- **`agc(mode="rms")`** smooths power and takes the root. It smoothed |x|,
+  leaving noise-like signals about 1 dB above target. The carried loop state
+  is now power in rms mode.
+- **`estimate_cfo`** averages the spectrum over the whole input, not one FFT
+  of the first 8192 samples.
+- **`rrc_taps`** always returns an odd tap count, so there is a tap at t = 0.
+- **`fir_apply_centered` / `pulse_shape`** return exactly `len(input)`
+  samples (numpy's "same" returns the filter length for a short input).
+- **`Pipeline.run` / `stream(max_blocks=N)`** pull exactly N blocks; they
+  pulled N+1 and discarded one. A source of exactly N blocks is therefore
+  treated as cut and is not flushed.
+- **SigMF**: only known capture extensions are stripped from a name
+  (`run.v1` and `run.v2` no longer collide); `save_iq` serializes the sidecar
+  before writing anything and refuses `extra_global` keys it sets itself; a
+  sidecar without `core:datatype` is an error, not ci8; `_le` types are read
+  little-endian on any host.
+- **Link**: `ARQ.send` rejects a message over 253 bytes
+  (`MAX_MESSAGE_BYTES`) instead of queueing something that can never be
+  sent. `LiveLink` with `carry_samples` no longer re-delivers a frame that
+  sits in the carried tail (a stale ACK could acknowledge a new frame with
+  the same sequence number). `EventLog` records `raw_hex` and `fed`, and
+  `replay` uses them, so a replay matches the live run when the log holds
+  frames the engine ignored.
+- **Integer input** to `matched_filter`, `correlate`, `convolve`,
+  `find_bursts` and `ook_envelope` is promoted to float64 (int8 arithmetic
+  overflowed silently).
+- **Validation**: every function taking `sample_rate` checks it (27 did
+  not); `agc`/`AGC` constants; `spectrogram` `overlap`/`nfft`; `psd` window
+  length; fractional `add_delay`; non-bit `sync` words; `normalize` mode;
+  `StreamingFMDemod` scaling arguments; negative counts and block sizes in
+  `load_iq`, `FileSource`, `ArraySource.read`; complex input to `deemphasis`
+  and `write_wav`.
+- Smaller: `cw_decode` no longer emits a space for leading or trailing
+  silence; `LoopbackSink.transmit` stores a copy; `StreamingPSD` is in
+  `stream.stages.__all__`; the `HackRFCapture` example adapter no longer
+  opens a second receiver from `capture_array()` inside an open `with`;
+  `cfo_demo.py` and the `correct_fm_cfo` docstring showed `frequency_shift`
+  with its arguments in the wrong order.
+- hackrfpy minimum raised from 1.1.0 to 1.2.0 (extras and dev group). 1.2.0
+  fixes the dropped byte in `PersistentReceiver.blocks()` that swapped I and
+  Q for the rest of a live stream; the stub test for it now always runs.
+
+A second pass, reading `src/sdr_dsp` end to end, found these (each
+reproduced first, each with a test in `tests/test_regressions.py`):
+
+- **`search_gain_model` on a one-knob radio** (`rtlsdr_gain_model`) with a
+  quality metric: the quality sweep forced the "level" knob to its minimum,
+  but on a one-knob radio that is the knob being swept, so all 29 probes were
+  taken at 0 dB and a good signal was reported `too_weak`. HackRF searches
+  (separate VGA) were not affected.
+- **`carrier_recovery` / `symbol_sync`** computed the per-sample lock trace
+  even when no diagnostics were requested. It cost about 5x the loop itself
+  (0.90 s -> 0.15 s for 100k samples of `carrier_recovery`). Output is
+  unchanged.
+- **Text files are read and written as UTF-8** (SigMF sidecars, event logs,
+  calibrations). With the platform default (cp1252 on Windows) a non-ASCII
+  sidecar description came back as mojibake.
+- **Silence**: `occupied_bandwidth` of an all-zero record returned nearly the
+  full span and `snr_db` about -170 dB, because `psd()` floors its output.
+  They return 0.0 and `-inf`.
+- **`write_wav`** truncated the sample rate (47999.99999 -> 47999); it rounds.
+- **Complex FIR taps** were cast to float, dropping the imaginary part;
+  `fir_apply`, `fir_apply_centered` and `StreamingFIR` raise `TypeError`.
+- **`fm_stereo_decode`** raises below 106 kHz, where the 38 kHz subcarrier
+  is not in the input; it used to return noise as the difference channel.
+- **`Calibration.save`** serializes before opening the file;
+  `compute_cal_offset` refuses an empty or all-zero reference (the offset
+  was `inf`).
+- Smaller: a window may be a plain list; `psd(nfft=2.7)` is an error, not
+  2; `StreamingDeemphasis` refuses complex input and `StreamingMixer` a
+  non-positive rate; `channelize` / `channelize_bank` name the bad argument
+  (`channelize_bank` needs at least 2 channels); the feature estimators no
+  longer emit numpy warnings on empty input; docstring errors in
+  `estimate_fm_cfo` (`trim_hz`: pass 0, not None, to disable) and
+  `qam16_demod`.
+
+API consistency pass (same day), before the signatures are published:
+
+- **Argument order is one rule everywhere**: signal first, `sample_rate`
+  straight after it (first when there is no signal), frequencies after
+  that. Reordered to fit: `design_lowpass(sample_rate, cutoff_hz)`,
+  `design_highpass(sample_rate, cutoff_hz)`,
+  `design_bandpass(sample_rate, low_hz, high_hz)`,
+  `fsk_modulate(bits, sample_rate, samples_per_symbol, deviation_hz)`,
+  `StreamingMixer(sample_rate, shift_hz)`,
+  `StreamingFMDemod(sample_rate, deviation_hz)`,
+  `apply_device_impairments(iq, sample_rate, device, carrier_hz)`, and the
+  example adapters `HackRFCapture(sample_rate, center_freq)` /
+  `HackRFSink(sample_rate, center_freq)`. File writers keep the path first
+  (`write_wav(path, audio, sample_rate)`), the one documented exception.
+  104 call sites were rewritten mechanically (AST, not regex) and
+  `test_argument_order_is_uniform_across_the_library` now fails on any
+  public signature that breaks the rule.
+- **`channel_bw_hz` is the full channel width everywhere.** `capture_health`
+  and `estimate_fm_cfo` took it as a half width while `channelize` took the
+  full width; both now take the full width and halve it internally
+  (`estimate_fm_cfo` default 100 kHz -> 200 kHz, same behaviour). Every
+  caller's value was doubled, except `test_hardware_rx_smoke.py`, which was
+  already passing a full width to the half-width parameter.
+- **Delay compensation is the default, with a switch.** `channelize`
+  filtered causally (output 100 input samples late) while `decimate` and
+  `resample_poly` were compensated. `channelize`, `channelize_bank`,
+  `decimate`, `interpolate` and `resample_poly` now all take
+  `compensate_delay=True`; `False` gives the causal result. The compensated
+  filter bank is a new code path (frame m centred on input sample m*decim,
+  full mixer phase applied) and matches mix -> centred filter -> decimate to
+  1e-7 for every N/decim/taps combination tested; the causal bank is the
+  previous algorithm unchanged. The reference doc has a "Timing" table for
+  every function.
+- **`sources/probe.py` is device-agnostic.** It took a hackrfpy handle and
+  HackRF gain names. It now takes any
+  `capture_to_file(path, sample_rate, center_freq, num_samples, **settings)`
+  callable, passes gain settings through by name, and takes the file loader
+  and the logger names to quiet as parameters. `make_prober` returns the
+  `probe(settings)` that `search_gain_model` wants. The HackRF version is
+  the new `examples/hackrf_probe.py` (`hackrf_probe_capture`,
+  `make_hackrf_prober`, and a runnable health check); the examples and
+  collection tools use it.
+
+Release and docs:
+
+- The changelog is one short entry for 0.3.0, the first published version.
+  The 0.2.0 section and the "upgrading from 0.2.0" guide described releases
+  nobody could have installed.
+- `docs/RELEASING.md`, `tools/prepare_release.py`, `tools/smoke_wheel.py`
+  and their tests are gone. Releasing is: set the version in
+  `pyproject.toml`, add its changelog section, push a `vX.Y.Z` tag.
+  `release.yml` checks the tag against the version, builds, and publishes.
+- `docs/TODO.md` cut down to open work on this project.
+
 ## 2026-11-07 — Sept–Oct 2026 sessions, condensed from the retired root TODO.md
 
 The root `TODO.md` was a session journal from the September 2026 review/repair

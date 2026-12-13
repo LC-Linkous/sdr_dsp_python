@@ -56,11 +56,10 @@ import numpy as np
 from sdr_dsp.core import (design_lowpass, fir_apply, fm_demod, resample_poly,
                           deemphasis, capture_health, fm_pilot_excess_db,
                           search_gain)
-from sdr_dsp.sources.probe import probe_capture
 
 SAMPLE_RATE = 2_000_000   # HackRF minimum, and plenty for one FM channel
 DECIMATION = 5            # 2 Msps -> 400 kHz before demodulating
-CHANNEL_BW = 100_000      # half-width of the FM channel we keep
+CHANNEL_BW = 200_000      # full width of the FM channel we keep
 CHANNEL_TAPS = 201
 AUDIO_RATE = 48_000
 FM_DEVIATION = 75_000
@@ -89,7 +88,7 @@ class FMStream:
         self.audio_rate = int(audio_rate)
         self.deemph_us = deemph_us
 
-        self.taps = design_lowpass(channel_bw_hz, self.fs, num_taps=CHANNEL_TAPS)
+        self.taps = design_lowpass(self.fs, channel_bw_hz / 2, num_taps=CHANNEL_TAPS)
         g = gcd(self.audio_rate, int(self.inter_fs))
         self.up = self.audio_rate // g
         self.down = int(self.inter_fs) // g
@@ -112,7 +111,7 @@ class FMStream:
         # (19 kHz pilot, 38 kHz L-R, 57 kHz RDS) is machinery, not program.
         # Without this the pilot reaches the output attenuated only by
         # de-emphasis.
-        self.audio_taps = design_lowpass(15_000, self.audio_rate,
+        self.audio_taps = design_lowpass(self.audio_rate, 15_000,
                                          num_taps=101)
 
         # carried state
@@ -204,11 +203,13 @@ def pick_gain(h, freq):
     walk would happily amplify the noise floor into the target window and
     call it done.
     """
+    # examples/hackrf_probe.py, imported on use like the other HackRF adapters
+    from hackrf_probe import hackrf_probe_capture
     def probe(lna, vga, amp):
         # File-path capture, NOT capture_array: the stdout-pipe path drops
         # samples on Windows and buries the pilot (sdr_dsp.sources.probe).
-        return probe_capture(h, freq, SAMPLE_RATE, int(SAMPLE_RATE * 0.05),
-                             lna=lna, vga=vga, amp=amp)
+        return hackrf_probe_capture(h, SAMPLE_RATE, freq, int(SAMPLE_RATE * 0.05),
+                                    lna=lna, vga=vga, amp=amp)
 
     r = search_gain(probe,
                     quality=lambda iq: fm_pilot_excess_db(iq, SAMPLE_RATE))
@@ -216,6 +217,8 @@ def pick_gain(h, freq):
 
 
 def main():
+    # examples/hackrf_probe.py, imported on use like the other HackRF adapters
+    from hackrf_probe import hackrf_probe_capture
     p = argparse.ArgumentParser(description="Live FM receiver -> speakers.")
     p.add_argument("--freq", type=float, default=STATION_HZ,
                    help=f"station Hz (default: STATION_HZ = {STATION_HZ:g})")
@@ -255,8 +258,8 @@ def main():
 
     # Is the station actually there? Cheaper to say so now than to let
     # someone listen to hiss and wonder whether the DSP is broken.
-    probe = probe_capture(h, args.freq, SAMPLE_RATE, int(SAMPLE_RATE * 0.1),
-                          lna=lna, vga=vga, amp=amp)
+    probe = hackrf_probe_capture(h, SAMPLE_RATE, args.freq, int(SAMPLE_RATE * 0.1),
+                                 lna=lna, vga=vga, amp=amp)
     health = capture_health(probe, SAMPLE_RATE, channel_bw_hz=CHANNEL_BW)
     pilot_db = fm_pilot_excess_db(probe, SAMPLE_RATE)
     if pilot_db is not None and pilot_db < 6.0:
@@ -287,7 +290,7 @@ def main():
     stream.start()
     blocks = 0
     try:
-        with HackRFCapture(args.freq, SAMPLE_RATE, lna=lna, vga=vga,
+        with HackRFCapture(SAMPLE_RATE, args.freq, lna=lna, vga=vga,
                            amp=amp, block_size=BLOCK_SAMPLES,
                            tools_dir=TOOLS_DIR) as src:
             for iq in src.blocks():

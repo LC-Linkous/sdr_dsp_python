@@ -38,7 +38,7 @@ def _demod_chain(iq, fs):
     """The fm_receiver.py chain, condensed: channel filter -> decimate to
     FM_RATE -> discriminator -> resample to 48k -> de-emphasis -> 15 kHz
     audio lowpass. Kept in step with the example on purpose."""
-    ch = fir_apply(iq, design_lowpass(100e3, fs, num_taps=201))[201:]
+    ch = fir_apply(iq, design_lowpass(fs, 100e3, num_taps=201))[201:]
     decim = int(fs) // FM_RATE
     if decim > 1 and int(fs) % FM_RATE == 0:
         ch = ch[::decim]
@@ -53,7 +53,7 @@ def _demod_chain(iq, fs):
     g = gcd(AUDIO_RATE, dr)
     audio = resample_poly(audio, AUDIO_RATE // g, dr // g)
     audio = deemphasis(audio, AUDIO_RATE)
-    audio = fir_apply(audio, design_lowpass(15_000, AUDIO_RATE,
+    audio = fir_apply(audio, design_lowpass(AUDIO_RATE, 15_000,
                                             num_taps=101))[200:]
     return audio
 

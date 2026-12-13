@@ -18,7 +18,7 @@ SPS = 20
 
 
 def _modulate(payload):
-    return fsk_modulate(build_frame(payload), SPS, 50e3, FS)
+    return fsk_modulate(build_frame(payload), FS, SPS, 50e3)
 
 
 def _demodulate(iq):
@@ -104,7 +104,7 @@ def test_hackrf_sink_guard_prevents_accidental_tx():
     from pathlib import Path
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "examples"))
     from hackrf_sink import HackRFSink
-    sink = HackRFSink(433.92e6, FS)         # not armed
+    sink = HackRFSink(FS, 433.92e6)         # not armed
     assert isinstance(sink, TXSink)
     with pytest.raises(RuntimeError):
         sink.transmit(np.ones(10, dtype=np.complex64))   # refuses when unarmed
@@ -123,7 +123,7 @@ def test_armed_hackrf_sink_refuses_to_pretend():
     from pathlib import Path
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "examples"))
     import hackrf_sink
-    sink = hackrf_sink.HackRFSink(433.92e6, FS, armed=True)
+    sink = hackrf_sink.HackRFSink(FS, 433.92e6, armed=True)
     sink._dev = object()                       # do not touch a real device
     sink._open = lambda: None
     with pytest.raises(NotImplementedError, match="bench"):

@@ -48,9 +48,9 @@ plotting = ["matplotlib>=3.8"]
 audio = ["sounddevice>=0.4.6"]
 # Live capture examples use hackrfpy (from PyPI). NOT a library dependency.
 # Live capture additionally needs the hackrf-tools binaries at the OS level.
-examples-hackrf = ["hackrfpy>=1.1.0"]
+examples-hackrf = ["hackrfpy>=1.2.0"]
 # Aggregate: everything the examples can use, in one install.
-examples = ["matplotlib>=3.8", "sounddevice>=0.4.6", "hackrfpy>=1.1.0"]
+examples = ["matplotlib>=3.8", "sounddevice>=0.4.6", "hackrfpy>=1.2.0"]
 
 [build-system]
 requires = ["uv_build>=0.8.11,<0.9.0"]
@@ -67,8 +67,9 @@ build-backend = "uv_build"
 #             without it the gain-search tests (which use a mock radio and
 #             need no hardware) skip rather than run. Installing the package
 #             does not require a HackRF or the hackrf-tools binaries; only
-#             actually recording does. >=1.1.0 for the by-ear-verified
-#             fm_reference captures and their reports.
+#             actually recording does. >=1.2.0: earlier versions could
+#             drop a byte in PersistentReceiver.blocks() and swap I and Q
+#             for the rest of a live stream.
 #   pyflakes  backs the undefined-name check over examples/ and tools/, which
 #             catches stale references that survive import because nothing
 #             calls main().
@@ -77,7 +78,7 @@ dev = [
     "pytest-cov>=5",
     "ruff>=0.5",
     "mypy>=1.10",
-    "hackrfpy>=1.1.0",
+    "hackrfpy>=1.2.0",
     "pyflakes>=3.2",
     "matplotlib>=3.8",
     "sounddevice>=0.4.6",
@@ -140,6 +141,6 @@ select = ["E", "F", "W", "B"]
 # Teaching examples use compact `a; b` lines and inline lambdas on purpose,
 # to keep a demonstrated idea on one visual line.
 "examples/modulate_demo.py" = ["E702"]
-"tools/preflight_collection.py" = ["E731"]
+"tools/preflight_collection.py" = ["E402", "E731"]
 # One long assertion message; wrapping it would hurt readability.
 "tests/test_examples_smoke.py" = ["E501"]

@@ -38,6 +38,8 @@ from typing import Any
 
 import numpy as np
 
+from ._validate import one_of, positive
+
 
 def agc(
     iq: Any,
@@ -58,7 +60,8 @@ def agc(
 
     mode:     "rms" tracks average power (smoother; good for analog/voice),
               "peak" tracks the running peak (twitchier; better anti-clipping).
-    target:   the level the loop steers the signal toward.
+    target:   the level the loop steers the signal toward (> 0): the rms
+              amplitude in "rms" mode, the peak amplitude in "peak" mode.
     attack:   tracking rate when the measured level is ABOVE target (gain down).
     decay:    tracking rate when the measured level is BELOW target (gain up).
     max_gain: optional ceiling on the gain (None = no ceiling; see the module
@@ -73,9 +76,24 @@ def agc(
     The _initial_* args let the streaming AGC stage continue a loop across blocks
     and aren't normally set by hand.
     """
+    _check_params(mode, target, attack, decay, max_gain)
     adjusted, gain, _level = _agc_core(iq, mode, target, attack, decay, max_gain,
                                        _initial_gain, _initial_level)
     return adjusted, gain
+
+
+def _check_params(mode: str, target: float, attack: float, decay: float,
+                  max_gain: float | None) -> None:
+    """Refuse loop constants that cannot work: a rate above 1 overshoots and
+    drives the gain to zero, a negative one runs it away, and a rate of 0
+    never moves at all."""
+    one_of("mode", mode, ("rms", "peak"))
+    positive("target", target)
+    for name, rate in (("attack", attack), ("decay", decay)):
+        if not 0.0 < positive(name, rate) <= 1.0:
+            raise ValueError(f"{name} must be in (0, 1], got {rate!r}")
+    if max_gain is not None:
+        positive("max_gain", max_gain)
 
 
 # Exact-zero detection floor. Below this the sample carries no level
@@ -99,16 +117,16 @@ def _agc_core(
 
     `final_level` is the loop's level-tracker state after the last sample --
     what the streaming stage must carry to the next block (as `initial_level`)
-    so the loop is continuous. It is the tracked INPUT level (smoothed |x| in
-    rms mode, the held peak of |x| in peak mode): the exact variable the loop
-    iterates, so a streamed run reproduces a whole-record run bit for bit.
+    so the loop is continuous. It is the exact variable the loop iterates (the
+    smoothed input POWER |x|^2 in rms mode, the held peak of |x| in peak
+    mode), so a streamed run reproduces a whole-record run bit for bit. Treat
+    it as opaque state: its units differ between the modes.
     """
     iq = np.asarray(iq, dtype=np.complex64)
     n = len(iq)
     if n == 0:
         return iq, np.zeros(0, dtype=np.float64), initial_level
-    if mode not in ("rms", "peak"):
-        raise ValueError(f"mode must be 'rms' or 'peak', got {mode!r}")
+    one_of("mode", mode, ("rms", "peak"))
     peak = mode == "peak"
 
     mag = np.abs(iq).astype(np.float64)
@@ -117,10 +135,14 @@ def _agc_core(
     eps = 1e-12
 
     # The loop tracks the INPUT level and steers the gain so that
-    # (tracked input level) * gain -> target. `lvl_in` is the running estimate
-    # of |x|:
-    #   rms  : one-pole smoothed |x|, rising at `attack`, falling at `decay`
-    #          (a step up is seen quickly, a fade is believed slowly)
+    # (tracked input level) * gain -> target. `state` is the running estimate
+    # of the input:
+    #   rms  : one-pole smoothed POWER |x|^2, rising at `attack`, falling at
+    #          `decay` (a step up is seen quickly, a fade is believed slowly);
+    #          the level is its square root, i.e. a true rms. Smoothing |x|
+    #          instead tracks the mean magnitude, which for a noise-like
+    #          signal sits ~1 dB below rms and leaves the output that much
+    #          above target.
     #   peak : classic peak detector -- jumps to |x| instantly when it is above
     #          the held value, releases at `decay`. Twitchier, and what you
     #          want when the goal is "never clip".
@@ -132,11 +154,10 @@ def _agc_core(
     # samples. The input level does not move when the gain does, so the gain
     # converges to target/lvl_in without that feedback.
     if initial_level is not None:
-        lvl_in = float(initial_level)
-    elif mag[0] > 0:
-        lvl_in = mag[0]
+        state = float(initial_level)
     else:
-        lvl_in = target / g if g > 0 else target
+        lvl0 = mag[0] if mag[0] > 0 else (target / g if g > 0 else target)
+        state = lvl0 if peak else lvl0 * lvl0
 
     for i in range(n):
         if mag[i] < _SILENCE:
@@ -144,13 +165,16 @@ def _agc_core(
             gain[i] = g
             continue
         if peak:
-            if mag[i] > lvl_in:
-                lvl_in = mag[i]
+            if mag[i] > state:
+                state = mag[i]
             else:
-                lvl_in += decay * (mag[i] - lvl_in)
+                state += decay * (mag[i] - state)
+            lvl_in = state
         else:
-            a = attack if mag[i] > lvl_in else decay
-            lvl_in += a * (mag[i] - lvl_in)
+            p = mag[i] * mag[i]
+            a = attack if p > state else decay
+            state += a * (p - state)
+            lvl_in = float(np.sqrt(state))
         level = lvl_in * g                        # where the output level sits
         # error between where the output level is and where we want it; adjust
         # gain multiplicatively (AGC works in log/ratio space, not additively)
@@ -165,7 +189,7 @@ def _agc_core(
         gain[i] = g
 
     adjusted = (iq * gain.astype(np.float64)).astype(np.complex64)
-    return adjusted, gain, lvl_in
+    return adjusted, gain, state
 
 
 @dataclass
@@ -191,8 +215,7 @@ class AGC:
     max_gain: float | None = None
 
     def __post_init__(self) -> None:
-        if self.mode not in ("rms", "peak"):
-            raise ValueError(f"mode must be 'rms' or 'peak', got {self.mode!r}")
+        _check_params(self.mode, self.target, self.attack, self.decay, self.max_gain)
         self._gain = 1.0
         self._level: float | None = None
         self.last_gain = np.zeros(0, dtype=np.float64)

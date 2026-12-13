@@ -198,9 +198,13 @@ nothing from `core`.
 ### sources/ — receive-side device seam
 - **base.py** — `IQSource` protocol, `ArraySource`.
 - **file_source.py** — `FileSource` (true incremental streaming from disk).
-- **probe.py** — `load_ci8`, `probe_capture`, `make_prober`, `dedup_warnings`
-  (short-capture probing used by the gain search and the collection tools;
-  not re-exported from `sources/__init__`).
+- **probe.py** — `probe_capture`, `make_prober`, `load_ci8`, `dedup_warnings`:
+  short measurement captures taken through a temporary file instead of a
+  pipe. Device-agnostic: the radio is one callable,
+  `capture_to_file(path, sample_rate, center_freq, num_samples, **settings)`,
+  and gain settings pass through under the radio's own names. The HackRF
+  version is `examples/hackrf_probe.py`. Not re-exported from
+  `sources/__init__`.
 
 ### sinks/ — output & transmit-side device seam
 - **wav_sink.py** — `write_wav`.
@@ -286,6 +290,63 @@ A `HackRFCapture` (RX) or `HackRFSink` (TX) implements these from *outside* the
 library. So does an `ArraySource` or `LoopbackSink` for testing. The library
 works against the protocol, never the device.
 
+### Argument order
+
+One rule for every function and class in the library, enforced by
+`tests/test_public_surface.py::test_argument_order_is_uniform_across_the_library`:
+
+1. **The signal comes first.** `fm_demod(iq, ...)`, `fsk_modulate(bits, ...)`.
+2. **`sample_rate` comes straight after it**, or first when there is no
+   signal. `psd(iq, sample_rate, ...)`, `design_lowpass(sample_rate, cutoff_hz)`,
+   `StreamingMixer(sample_rate, shift_hz)`, `LoopbackSink(sample_rate, center_freq)`.
+3. **Frequencies come after the sample rate**, and their names end in `_hz`
+   (the RF centre is `center_freq`). `tune_to_baseband(iq, sample_rate, offset_hz)`,
+   `design_bandpass(sample_rate, low_hz, high_hz)`,
+   `fsk_modulate(bits, sample_rate, samples_per_symbol, deviation_hz)`.
+
+One family differs, in step 1 only: a function that **writes a file takes the
+destination path first**, then the signal, then the sample rate, as
+`numpy.save` and the readers (`load_iq(path)`, `FileSource(path)`) do:
+`write_wav(path, audio, sample_rate)`, `save_iq(path, iq, sample_rate)`.
+
+The example adapters follow the same order: `HackRFCapture(sample_rate, center_freq)`,
+`HackRFSink(sample_rate, center_freq)`.
+
+**`channel_bw_hz` is always the full width of a channel**, centred on the
+frequency in question: 200e3 for a broadcast FM station. `channelize`,
+`capture_health` and `estimate_fm_cfo` all mean the same thing by it. A
+lowpass *cutoff* (`design_lowpass(sample_rate, cutoff_hz)`) is the half width.
+
+### Timing: which functions delay the signal
+
+A filter delays what passes through it. Functions that extract or resample a
+channel remove that delay by default, so their output lines up with the input
+(and with burst indices, annotations, or another channel extracted the same
+way). Pass `compensate_delay=False` for the causal result a real-time chain
+produces.
+
+| Function | Default | `compensate_delay=False` |
+|---|---|---|
+| `channelize` | aligned: output `m` is input time `m * decim` | later by 100 input samples (201-tap channel filter) plus 10 output samples (decimator) |
+| `channelize_bank` | aligned: frame `m` is input time `m * decim`; `ceil(n / decim)` frames; row `k` equals mix-down, centred prototype filter, decimate | frame `m` is referenced to input sample `m * decim + N - 1` and lags it by `(N * taps_per_channel - 1) / 2` input samples; `(n - N) // decim + 1` frames |
+| `decimate` | aligned: output `m` is input time `m * factor` | later by `half_len` output samples |
+| `interpolate` | aligned: output `m * factor` is input sample `m` | later by `half_len` input samples |
+| `resample_poly` | aligned: output `m` is input time `m * down / up` | later by `half_len * max(up, down) / up` input samples |
+
+Functions without the switch, and what they do:
+
+| Function | Delay |
+|---|---|
+| `fir_apply`, `StreamingFIR` | Causal: `(len(taps) - 1) / 2` samples for a linear-phase filter. `StreamingFIR` matches `fir_apply` exactly. |
+| `fir_apply_centered`, `pulse_shape` | None: the centred counterpart of `fir_apply`. (Two functions rather than a flag, because only the causal one can be reproduced block by block.) |
+| `StreamingResampler` | Output is aligned, like `resample_poly`, but arrives `latency_samples` input samples late because it waits for look-ahead; `flush()` emits the tail. |
+| `fm_stereo_decode` | None: every internal filter is centred, which the pilot-locked detection requires. |
+| `deemphasis`, `StreamingDeemphasis` | A one-pole IIR: a small, frequency-dependent delay (about `tau` at low audio frequencies, 75 us by default). Not compensated. |
+| `fm_demod`, `instantaneous_frequency` | Output `n` is the frequency between input samples `n` and `n + 1`: half a sample, and one sample shorter than the input. |
+| `matched_filter` | Index `i` of the output is the template aligned with its first sample at input sample `i`. |
+| `agc`, `carrier_recovery`, `frequency_shift`, the demodulators | Sample for sample; no delay. |
+| `symbol_sync` | Output `k` is the symbol sampled near input sample `k * samples_per_symbol`, starting at sample 0. |
+
 ---
 
 ## 7. Usage — receive
@@ -302,7 +363,7 @@ fs = meta["global"]["core:sample_rate"]
 
 # tune a channel at +200 kHz to baseband, filter, demod FM
 base = tune_to_baseband(iq, fs, 200e3)
-taps = design_lowpass(100e3, fs, num_taps=201)
+taps = design_lowpass(fs, 100e3, num_taps=201)
 audio = fm_demod(fir_apply(base, taps), deviation_hz=75e3, sample_rate=fs)
 ```
 
@@ -674,7 +735,7 @@ complex64 in/out, numpy only).
   oscillator phase; per-step variance `2π·Δν/f_s`.
 - `make_device_impairments(seed)` → `DeviceImpairments` — a frozen, inspectable
   bundle = one repeatable virtual device, drawn from realistic ranges.
-- `apply_device_impairments(iq, device, fs, carrier, seed)` — apply the full
+- `apply_device_impairments(iq, fs, device, carrier, seed)` — apply the full
   signature in physical order (PA → imbalance → phase noise → CFO). Layer
   `apply_channel` on top for propagation effects.
 
