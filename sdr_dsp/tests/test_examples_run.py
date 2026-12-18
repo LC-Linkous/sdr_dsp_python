@@ -43,8 +43,6 @@ NEEDS_HARDWARE = {
     "hackrf_probe.py",         # file-path probes: tests/test_probe.py
     "live_433_capture.py", "live_spectrum.py", "live_fm_listen.py",
     "collect_sample_data.py",  # tests/test_collect_sample_data.py
-    "fm_band_explorer.py",     # interactive UI; tests/test_fm_band_explorer.py
-    "sdr_adapter_template.py", # a template, exercised by tests/test_modularity.py
 }
 
 
@@ -140,6 +138,9 @@ CASES = {
     "packet_loopback.py": lambda c: [],
     "two_station_link.py": lambda c: [],
     "transmit_examples.py": lambda c: [],
+    # runnable without a radio, though written for one
+    "fm_band_explorer.py": lambda c: ["--simulate"],   # headless under Agg
+    "sdr_adapter_template.py": lambda c: [],           # demo() on a fake device
 }
 
 
@@ -177,6 +178,20 @@ def test_example_runs_to_completion(name, captures, tmp_path):
         tail = "\n".join((r.stderr or r.stdout).strip().splitlines()[-12:])
         pytest.fail(f"{name} exited {r.returncode} with args {argv}:\n{tail}")
     assert "Traceback" not in r.stderr, r.stderr[-800:]
+
+
+def test_two_station_link_replay_matches_the_recorded_window(tmp_path):
+    log = tmp_path / "x.json"
+    r = _run(EXAMPLES / "two_station_link.py",
+             ["--window", "4", "--save", str(log)], cwd=tmp_path)
+    assert r.returncode == 0 and "--window 4 --replay" in r.stdout
+    ok = _run(EXAMPLES / "two_station_link.py",
+              ["--window", "4", "--replay", str(log)], cwd=tmp_path)
+    assert ok.returncode == 0 and ok.stdout.count("B received") == 4
+    # replaying with the wrong window used to deliver 1 of 4 and exit 0
+    bad = _run(EXAMPLES / "two_station_link.py", ["--replay", str(log)],
+               cwd=tmp_path)
+    assert bad.returncode == 1 and "--window" in bad.stderr
 
 
 def test_am_receiver_wrote_audio(captures):

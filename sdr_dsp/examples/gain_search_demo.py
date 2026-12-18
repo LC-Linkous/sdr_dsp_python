@@ -24,8 +24,10 @@ different knob layouts and runs the same engine on each:
 
 Each radio reports its chosen settings, final ADC counts, measured quality
 and status, and the full probe trace with `--trace`. Try `--antenna 0.03`
-(weak signal: watch the amp come on) or `--antenna 300` (overload: watch the
-back-off), and `--no-quality` to see what level-only search does instead.
+(weak signal: watch the amp come on; the RTL-SDR, which has no amp, reports
+too_weak) or `--antenna 300` (overload: every radio backs off to minimum gain
+and still reports clipping -- the cue for an external attenuator), and
+`--no-quality` to see what level-only search does instead.
 
 Needs: nothing beyond the library. Pure synthetic, no hardware.
 

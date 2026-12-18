@@ -59,11 +59,13 @@ def main():
     t_multi = time.perf_counter() - t0
 
     new_fs = fs / args.total
-    print(f"[*] decimate {args.total}x  ({fs/1e6:g} -> {new_fs/1e3:g} ksps)")
+    print(f"[*] decimate {args.total}x  ({fs/1e6:g} Msps -> {new_fs/1e3:g} ksps)")
     print(f"  single stage : {t_one*1e3:7.2f} ms  -> {len(one):,} samples")
     print(f"  stages {stages} : {t_multi*1e3:7.2f} ms  -> {len(multi):,} samples")
-    print(f"  -> staged is {t_one/t_multi:.2f}x the single-step time "
-          f"({'faster' if t_multi < t_one else 'slower'})")
+    if t_multi < t_one:
+        print(f"  -> staged is {t_one/t_multi:.2f}x faster than one step")
+    else:
+        print(f"  -> staged is {t_multi/t_one:.2f}x slower than one step")
     # both should preserve the 20 kHz tone and reject the 1.5 MHz one
     for name, sig_ in (("single", one), ("staged", multi)):
         f, pdb = psd(sig_, new_fs, nfft=512)

@@ -56,12 +56,14 @@ def main():
 
     print(f"  ours   : {t_ours*1e3:7.2f} ms   -> {len(out_ours):,} samples")
     print(f"  scipy  : {t_sp*1e3:7.2f} ms   -> {len(out_sp):,} samples")
-    print(f"  speed  : ours is {t_sp/t_ours:.2f}x scipy "
-          f"({'faster' if t_ours < t_sp else 'slower'})")
+    if t_ours < t_sp:
+        print(f"  speed  : ours is {t_sp/t_ours:.2f}x faster than scipy")
+    else:
+        print(f"  speed  : ours takes {t_ours/t_sp:.2f}x scipy's time")
     print(f"  accuracy: steady-state correlation {corr:.6f} "
           f"({'excellent' if corr > 0.999 else 'check'})")
-    print("\n  (scipy is a highly optimized C implementation; the point here is")
-    print("   that our pure-Python resampler is CORRECT, verified against it.)")
+    print("\n  (scipy's resample_poly is compiled code; ours is numpy. The point")
+    print("   here is that ours is CORRECT, verified against it.)")
 
     if args.plot:
         try:

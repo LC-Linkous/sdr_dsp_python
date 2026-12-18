@@ -58,19 +58,37 @@ def test_fetches_missing_verifies_present_and_rejects_bad(tmp_path, capsys):
     assert (sample / "b.iq").read_bytes() == b"\x7f\x80" * 7000
 
 
-def test_mismatched_asset_is_not_installed(tmp_path):
+def test_mismatched_asset_is_not_installed(tmp_path, capsys):
     # the release serves different bytes than the sidecar hash: refuse, and
     # leave no payload behind -- a wrong-tag download must not look like success
     tool = _load()
     base, sample = _release(tmp_path, {"a": b"good" * 1000})
     (tmp_path / "release" / "a.iq").write_bytes(b"evil" * 1000)
-    with pytest.raises(SystemExit, match="sha256 mismatch"):
-        tool.main(["--base-url", base, "--sample-dir", str(sample), "-q"])
+    assert tool.main(["--base-url", base, "--sample-dir", str(sample), "-q"]) == 1
+    assert "sha256 mismatch" in capsys.readouterr().out
     assert not (sample / "a.iq").exists()
     assert not list(sample.glob("*.part-*"))
 
 
-def test_only_and_missing_url_and_sidecar_without_hash(tmp_path):
+def test_one_failed_capture_does_not_stop_the_others(tmp_path, capsys):
+    # a sidecar with no hash and an asset with the wrong bytes are each
+    # reported, and the good capture between them is still fetched
+    tool = _load()
+    base, sample = _release(tmp_path, {"a": b"x" * 100, "b": b"y" * 100,
+                                       "c": b"z" * 100})
+    meta = json.loads((sample / "a.sigmf-meta").read_text())
+    del meta["global"]["sdr_dsp:sha256"]
+    (sample / "a.sigmf-meta").write_text(json.dumps(meta))
+    (tmp_path / "release" / "c.iq").write_bytes(b"w" * 100)
+    assert tool.main(["--base-url", base, "--sample-dir", str(sample), "-q"]) == 1
+    out = capsys.readouterr().out
+    assert "a.iq" in out and "refusing to fetch blind" in out
+    assert "c.iq" in out and "sha256 mismatch" in out
+    assert (sample / "b.iq").read_bytes() == b"y" * 100
+    assert not (sample / "a.iq").exists() and not (sample / "c.iq").exists()
+
+
+def test_only_and_missing_url_and_sidecar_without_hash(tmp_path, capsys):
     tool = _load()
     base, sample = _release(tmp_path, {"a": b"x" * 100, "b": b"y" * 100})
     assert tool.main(["--base-url", base, "--sample-dir", str(sample), "--only", "a", "-q"]) == 0
@@ -84,8 +102,10 @@ def test_only_and_missing_url_and_sidecar_without_hash(tmp_path):
     meta = json.loads((sample / "b.sigmf-meta").read_text())
     del meta["global"]["sdr_dsp:sha256"]
     (sample / "b.sigmf-meta").write_text(json.dumps(meta))
-    with pytest.raises(SystemExit, match="refusing to fetch blind"):
-        tool.main(["--base-url", base, "--sample-dir", str(sample), "--only", "b"])
+    assert tool.main(["--base-url", base, "--sample-dir", str(sample),
+                      "--only", "b"]) == 1
+    assert "refusing to fetch blind" in capsys.readouterr().out
+    assert not (sample / "b.iq").exists()
 
 
 def _open_fds() -> int | None:
@@ -115,7 +135,7 @@ def test_failed_download_closes_and_removes_temp_file(tmp_path, failure):
         src = tmp_path / "src.iq"
         src.write_bytes(b"\x01" * 100)
         url, sha = src.as_uri(), "0" * 64
-        expected = SystemExit
+        expected = tool.FetchError
     before = _open_fds()
     for _ in range(5):                # a leak of one fd per call shows as 5
         with pytest.raises(expected):

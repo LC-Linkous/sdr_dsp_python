@@ -197,9 +197,15 @@ class RtlSdrSource:                 # structural IQSource; no base class needed
         self.block_size = int(block_size)
 
     def blocks(self):
-        for raw in self._dev.read_bytes_stream(self.block_size):   # cu8
-            i = raw[0::2].astype(np.float32); q = raw[1::2].astype(np.float32)
-            yield ((i - 127.5) + 1j * (q - 127.5)) / 127.5    # -> complex64
+        while True:
+            # read_bytes returns a ctypes buffer that the next read reuses,
+            # so copy it into a numpy array straight away (cu8: I,Q,I,Q...)
+            raw = np.frombuffer(self._dev.read_bytes(2 * self.block_size),
+                                dtype=np.uint8).astype(np.float32)
+            if raw.size < 2:
+                return
+            iq = ((raw[0::2] - 127.5) + 1j * (raw[1::2] - 127.5)) / 127.5
+            yield iq.astype(np.complex64)
 ```
 
 ## What ports for free vs. what needs work
@@ -217,9 +223,9 @@ on purpose.
 
 ### Auto-gain search
 
-Of the *collection* tooling, the gain search is device-agnostic and the probe
-layer still is not -- worth stating plainly so nobody assumes more or less than
-they get:
+Of the *collection* tooling, the gain search and the probe layer are both
+device-agnostic; the device-specific part is one small callable you write.
+Stated plainly so nobody assumes more or less than they get:
 
 - `core/gain_search.py` is split in two layers. `search_gain_model` is the
   general engine: it drives any radio described by a `GainModel` -- named gain

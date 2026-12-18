@@ -3,8 +3,8 @@
 
 This is the development counterpart to `examples/collect_sample_data.py`.
 That script is the simple, shipped one: point it at a band preset, get a
-sensible capture. This one is for us, right now -- it records the *same*
-station many different ways so the library has something to regression-test
+sensible capture. This one is for developing the library -- it records the
+*same* station many different ways so the library has something to regression-test
 against, and drops each group into its own `data_N/` folder with a manifest.
 
 Why several folders instead of one good capture
@@ -127,8 +127,7 @@ def build_plan():
             "title": "Clean reference capture",
             "why": ("The golden recording: station centered, calibrated gain, "
                     "the rate the examples default to. Everything else in the "
-                    "corpus is a deliberate deviation from this one. This is "
-                    "the file that should replace sample_data/fm_2Msps.iq."),
+                    "corpus is a deliberate deviation from this one."),
             "captures": [
                 dict(name="fm_reference", freq_offset=0, rate=2e6, secs=1.0,
                      gain_db=0, expect="signal",
@@ -176,7 +175,7 @@ def build_plan():
                 dict(name="fm_8Msps", freq_offset=0, rate=8e6, secs=0.25,
                      gain_db=0, expect="signal", purpose="48k ratio 3/500"),
                 dict(name="fm_10Msps", freq_offset=0, rate=10e6, secs=0.25,
-                     gain_db=0, expect="signal", purpose="48k ratio 6/1250"),
+                     gain_db=0, expect="signal", purpose="48k ratio 3/625"),
             ],
         },
         4: {
@@ -223,11 +222,11 @@ def build_plan():
                      secs=0.5, gain_db=0, expect="empty",
                      prompt=("Disconnect the antenna from the HackRF, then "
                              "press Enter"),
+                     restore_prompt="Reconnect the antenna, then press Enter",
                      purpose=("station frequency, no antenna: isolates "
                               "receiver noise from over-the-air noise")),
                 dict(name="min_gain", freq_offset=0, rate=2e6, secs=0.5,
                      gain_db=-99, expect="empty",
-                     restore_prompt="Reconnect the antenna, then press Enter",
                      purpose=("strong station at minimum gain: signal present "
                               "but below the ADC's reach")),
             ],
@@ -412,6 +411,12 @@ def record_one(h, folder, cap, ref, dataset_no):
     except HackRFError as e:
         print(f"      capture failed: {e}", file=sys.stderr)
         return None
+    finally:
+        # undo the setup change (e.g. reconnect the antenna) straight after
+        # THIS capture, whether or not it worked, before anything else is
+        # recorded in the changed state
+        if cap.get("restore_prompt") and not UNATTENDED:
+            input(f"\n   ACTION NEEDED: {cap['restore_prompt']} ")
 
     iq = load_iq(str(path))
     # Check the channel where the station actually IS. capture_health looks
@@ -446,9 +451,6 @@ def record_one(h, folder, cap, ref, dataset_no):
     flag = "" if verdict.startswith("ok") or at_min_gain else \
         "   <-- CHECK THIS"
     print(f"      {verdict}{flag}")
-
-    if cap.get("restore_prompt") and not UNATTENDED:
-        input(f"\n   ACTION NEEDED: {cap['restore_prompt']} ")
 
     return {
         "file": path.name,
@@ -545,8 +547,9 @@ def write_index(datasets, ref, det):
               "The intent is that it stays local as a working set, and a "
               "chosen subset is copied into `sample_data/` for the examples "
               "and the test suite. Reasonable picks, smallest first:", "",
-              "- `data_1/fm_reference.iq` -- replaces the current "
-              "`sample_data/fm_2Msps.iq`",
+              "- `data_1/fm_reference.iq` -- a clean reference from your "
+              "own station (the shipped `sample_data/fm_2Msps.iq` is "
+              "replaced only on purpose: promote with --overwrite)",
               "- `data_4/fm_gain_low.iq` -- a real bad capture, so the "
               "health-check tests stop relying on synthetic noise",
               "- `data_5/quiet_channel.iq` -- the known-negative",
@@ -628,11 +631,11 @@ def main():
           f"amp={'on' if ref['amp'] else 'off'} "
           f"({ref['counts']:.0f}/128 counts, status={ref['status']})")
     if ref["status"] == "too_weak":
-        print("   ! no station was measured: either the level never reached")
-        print("     the window at maximum gain, or the level converged but")
-        print("     no 19 kHz pilot was found (amplified noise, not signal).")
-        print("     Check the antenna, or pick a stronger station -- the whole")
-        print("     corpus is built from this signal.", file=sys.stderr)
+        print("   ! no station was measured: either the level never reached\n"
+              "     the window at maximum gain, or the level converged but\n"
+              "     no 19 kHz pilot was found (amplified noise, not signal).\n"
+              "     Check the antenna, or pick a stronger station -- the whole\n"
+              "     corpus is built from this signal.", file=sys.stderr)
         if input("   continue anyway? [y/N] ").strip().lower() != "y":
             return 1
     elif ref["status"] == "clipping":

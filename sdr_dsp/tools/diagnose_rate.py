@@ -10,21 +10,26 @@ Run with the radio attached, pointed at a station the sweep likes:
 
 Interpretation:
   - pilot LOW at native 2 Msps but HIGH at 8+ Msps  ->  the HackRF's
-    low-rate capture path is the problem; tools must capture at >= 8 Msps
-    and decimate in software (the fix we're testing for).
+    low-rate capture path is the problem; capture at >= 8 Msps and
+    decimate in software.
   - pilot LOW at EVERY rate  ->  not a rate problem: USB drops, overload,
-    or the station is genuinely marginal. Try a different USB port/hub
-    (the preflight warned about 2 other devices on this bus) and rerun.
+    or the station is genuinely marginal. Try a different USB port or hub
+    (preflight lists other devices sharing the bus) and rerun.
   - pilot HIGH everywhere  ->  the earlier failure was transient; rerun
     the preflight.
+
+Captures go through a temporary file (tools/_hackrf.py), not capture_array:
+the stdout-pipe path has been seen to corrupt phase at 8 Msps on Windows,
+which would fake exactly the high-rate failure this tool looks for.
 
 SAFETY: receive-only; short captures at fixed gain.
 """
 
 import argparse
 
-from sdr_dsp.core import (capture_health, design_lowpass, fir_apply,
-                          fm_pilot_excess_db)
+from _hackrf import hackrf_probe_capture
+
+from sdr_dsp.core import capture_health, decimate, fm_pilot_excess_db
 
 RATES = (2e6, 4e6, 8e6, 10e6, 20e6)
 SECONDS = 0.4
@@ -35,21 +40,24 @@ def _fmt(v):
 
 
 def to_2msps(iq, rate):
-    """Software channel-decimate any integer-multiple rate down to 2 Msps."""
+    """Software-decimate any integer-multiple rate down to 2 Msps.
+
+    decimate() brings its own anti-alias filter, sized to the factor; a short
+    fixed filter here would fold out-of-channel energy into the very pilot
+    band this tool compares across rates."""
     decim = int(rate // 2e6)
     if decim <= 1:
         return iq, rate
-    taps = design_lowpass(rate, 0.45 * 2e6, num_taps=8 * decim + 1)
-    return fir_apply(iq, taps)[len(taps)::decim], 2e6
+    return decimate(iq, decim), 2e6
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("freq", type=float, help="station Hz, e.g. 95.3e6")
     p.add_argument("--lna", type=int, default=32,
-                   help="fixed LNA dB (default 32, the fm_reference value)")
+                   help="fixed LNA dB (default 32)")
     p.add_argument("--vga", type=int, default=20,
-                   help="fixed VGA dB (default 20, the fm_reference value)")
+                   help="fixed VGA dB (default 20)")
     p.add_argument("--amp", action="store_true", help="enable the RF amp")
     p.add_argument("--tools-dir", default=None)
     args = p.parse_args()
@@ -64,8 +72,8 @@ def main():
     print("------------+--------+-----------+---------------+----------------")
     for rate in RATES:
         try:
-            iq = h.capture_array(args.freq, rate, int(rate * SECONDS),
-                                 lna=args.lna, vga=args.vga, amp=args.amp)
+            iq = hackrf_probe_capture(h, rate, args.freq, int(rate * SECONDS),
+                                      lna=args.lna, vga=args.vga, amp=args.amp)
         except Exception as e:                                # noqa: BLE001
             print(f"{rate / 1e6:9.0f} M | capture failed: {e}")
             continue
@@ -76,10 +84,8 @@ def main():
         print(f"{rate / 1e6:9.0f} M | {health['adc_counts']:5.1f}  | "
               f"{_fmt(health['channel_excess_db'])} dB | {_fmt(p_native)} dB     "
               f"| {_fmt(p_dec)} dB")
-    print("\nIf 8 M+ rows show a clear pilot and the 2 M row does not, the "
-          "fix is to\ncapture at >= 8 Msps and decimate in software -- "
-          "say so and it will be patched\ninto the preflight and "
-          "collection tools.")
+    print("\nIf 8 M+ rows show a clear pilot and the 2 M row does not, "
+          "capture at\n>= 8 Msps and decimate in software.")
     return 0
 
 

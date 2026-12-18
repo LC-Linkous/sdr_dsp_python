@@ -26,9 +26,13 @@ a promoted file that fails its own declared expectation stops the promotion.
     python tools/promote_to_sample_data.py             # do it
     python tools/promote_to_sample_data.py --all-from 2
 
-Note that promoting `fm_reference` overwrites `sample_data/fm_2Msps.iq`,
-which is the capture the FM receiver example defaults to. That is the point:
-that file currently contains nothing but noise.
+Nothing already in sample_data/ is replaced unless you pass --overwrite. That
+matters most for `fm_2Msps.iq`: it is the verified 103.7 MHz reference the
+examples default to and the real-data regression tests are pinned to, so
+replacing it is a deliberate act, not a side effect of a rerun.
+`manifest.json` is merged (entries for re-promoted files are replaced, the
+rest kept), and `README.md` is only regenerated with --write-readme, since it
+is hand-maintained and describes more than the promoted files.
 """
 
 # ===========================================================================
@@ -43,8 +47,8 @@ that file currently contains nothing but noise.
 
 PROMOTE = [
     (1, "fm_reference", "fm_2Msps",
-     "The default capture for examples/fm_receiver.py. Replaces the "
-     "noise-floor file that shipped previously."),
+     "The default capture for examples/fm_receiver.py. sample_data/ already "
+     "has a verified one, so this is only written with --overwrite."),
 
     (2, "fm_offset_p250k", "fm_offset_250k",
      "Station at +250 kHz rather than at DC, so the tuning path has real "
@@ -173,8 +177,8 @@ def write_sample_readme(promoted, manifests):
             f"- {p['frequency_hz']/1e6:.3f} MHz, "
             f"{p['sample_rate']/1e6:g} Msps, {p['seconds']:g}s",
             f"- gain: LNA {p['lna_db']} dB, VGA {p['vga_db']} dB",
-            f"- peak level: {h['adc_counts']:.1f} of 127 ADC counts",
-            f"- channel vs band edges: {excess}",
+            f"- peak level: {h['adc_counts']:.1f} of 128 ADC counts",
+            f"- channel vs surrounding noise floor: {excess}",
             f"- **{p['verdict']}**",
         ]
         if p.get("station_offset_hz"):
@@ -214,6 +218,12 @@ def main():
                          "curated PROMOTE list")
     ap.add_argument("--force", action="store_true",
                     help="promote even if a capture fails re-validation")
+    ap.add_argument("--overwrite", action="store_true",
+                    help="replace captures already in sample_data/ (off by "
+                         "default: fm_2Msps.iq is the pinned reference)")
+    ap.add_argument("--write-readme", action="store_true",
+                    help="regenerate sample_data/README.md from this run's "
+                         "files (off by default; the README is hand-kept)")
     args = ap.parse_args()
 
     dev_dir = Path(args.dev_dir) if args.dev_dir else DEV_DIR
@@ -231,7 +241,7 @@ def main():
                 stem = Path(e["file"]).stem
                 h = e["health"]
                 print(f"      {stem:<22s} {e['sample_rate']/1e6:>5g} Msps  "
-                      f"{h['adc_counts']:>6.1f}/127  {e['verdict']}")
+                      f"{h['adc_counts']:>6.1f}/128  {e['verdict']}")
             print()
         chosen = {(d, n) for d, n, _, _ in PROMOTE}
         print("curated PROMOTE list:")
@@ -276,6 +286,12 @@ def main():
         print(f"data_{dataset_no}/{name} -> sample_data/{dest}.iq "
               f"({size_mb:.1f} MB)")
 
+        if dst.exists() and not args.overwrite:
+            print(f"   sample_data/{dest}.iq already exists; left as is "
+                  f"(pass --overwrite to replace it)", file=sys.stderr)
+            failures.append((name, "already in sample_data"))
+            continue
+
         if args.dry_run:
             print("   (dry run, nothing written)")
             continue
@@ -289,7 +305,7 @@ def main():
 
         health, verdict, ok = revalidate(dst, entry)
         excess = health["channel_excess_db"]
-        print(f"   {health['adc_counts']:.1f}/127 counts"
+        print(f"   {health['adc_counts']:.1f}/128 counts"
               + (f", channel {excess:+.1f} dB" if excess is not None else "")
               + f" -- {verdict}")
 
@@ -325,17 +341,28 @@ def main():
         return 0
 
     if promoted:
-        (SAMPLE_DIR / "manifest.json").write_text(json.dumps({
+        # merge: earlier promotions stay on record unless re-promoted now
+        mpath = SAMPLE_DIR / "manifest.json"
+        kept = []
+        if mpath.exists():
+            new = {p["dest"] for p in promoted}
+            kept = [c for c in json.loads(mpath.read_text()).get("captures", [])
+                    if c.get("dest") not in new]
+        mpath.write_text(json.dumps({
             "promoted": datetime.datetime.now().isoformat(timespec="seconds"),
             "promoted_by": "tools/promote_to_sample_data.py",
-            "captures": promoted,
+            "captures": kept + promoted,
         }, indent=2), newline="\n")
-        write_sample_readme(promoted, manifests)
         total = sum(Path(SAMPLE_DIR / f"{p['dest']}.iq").stat().st_size
                     for p in promoted) / 1e6
         print(f"\n== promoted {len(promoted)} capture(s), {total:.1f} MB "
               f"into sample_data/ ==")
-        print("   wrote manifest.json and README.md")
+        if args.write_readme:
+            write_sample_readme(promoted, manifests)
+            print("   wrote manifest.json and README.md")
+        else:
+            print("   updated manifest.json (README.md left alone; "
+                  "--write-readme regenerates it)")
 
     if failures:
         print(f"\n{len(failures)} not promoted:", file=sys.stderr)

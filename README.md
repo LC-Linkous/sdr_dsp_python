@@ -16,7 +16,8 @@ pip install sdr-dsp          # the library, from PyPI
 cd sdr_dsp && uv sync        # or a development checkout, with the tests and examples
 ```
 
-Hear a station from the shipped capture:
+Hear a station from the capture in the repository (run from `sdr_dsp/` in a
+clone; `pip install` gets the library only, not `sample_data/`):
 
 ```python
 from sdr_dsp import tune_to_baseband, design_lowpass, fir_apply, fm_demod

@@ -9115,14 +9115,14 @@ Write the log as indented JSON.
 ### class `LiveLink`
 
 Drive one ARQ engine over real radio: a TXSink to transmit, an IQSource
-to receive. The Phase E seam.
+to receive.
 
 This is the structural bridge from the pure protocol to hardware. It turns
 the engine's ("tx", payload) intentions into modulate -> sink.transmit(), and
 turns received IQ into ("rx", payload, crc_ok) events fed back to the engine.
 It does NOT implement a radio -- it drives whatever TXSink/IQSource you give
-it, so a LoopbackSink tests the wiring and a real device adapter (Phase E on
-the bench) does the real thing.
+it, so a LoopbackSink tests the wiring and a real device adapter on the
+bench does the real thing.
 
 HONESTY: half-duplex turnaround timing, real device latency, and whether the
 tick-based timeouts map onto hardware are exactly the things that can only be
@@ -9220,7 +9220,7 @@ channel:    iq -> iq                 (apply_channel, partial-applied)
 drop_predicate: optional callable() -> bool to force a drop (for demos).
 
 This is the bridge from the abstract protocol to the real DSP chain. It's how
-the sim driver exercises the protocol over the Phase C channel.
+the sim driver exercises the protocol over the simulated channel.
 
 
 **Parameters:**
@@ -9314,7 +9314,7 @@ The concrete, readable entry point: hides the event plumbing for the common
     log.save("exchange.json")          # then replay later with zero TX
 
 transport defaults to a perfect link; pass a channel transport (see
-make_channel_transport) to run over the Phase C DSP chain.
+make_channel_transport) to run over the simulated-channel DSP chain.
 
 
 **Parameters:**

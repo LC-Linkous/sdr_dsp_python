@@ -1,14 +1,20 @@
 #! /usr/bin/python3
-"""channel_sweep.py -- send a packet through worsening channels (TX Phase C).
+"""channel_sweep.py -- send a packet through worsening channels.
 
-Now that we can frame and modulate a packet, the simulated channel lets us ask
-the real question: how bad can the link get before the message doesn't make it?
+Once a packet can be framed and modulated, the simulated channel answers the
+real question: how bad can the link get before the message doesn't make it?
 This sends a framed packet through a channel at a range of SNRs (and optionally a
 carrier offset) and reports, for each, whether the frame was recovered, flagged
 corrupt by the CRC, or lost entirely.
 
 That three-way outcome -- recovered / flagged / lost -- is exactly what an ACK
-protocol needs: a good CRC gets an ACK, a bad one triggers a retransmit (Phase D).
+protocol needs: a good CRC gets an ACK, a bad one triggers a retransmit (see
+two_station_link.py).
+
+Every scheme is read at the middle of each symbol. FSK smooths the
+instantaneous frequency over half a symbol first (fsk_demod's smooth_samples,
+a cheap matched-filter stand-in); without it the per-sample discriminator
+noise makes FSK look several dB worse than OOK, the opposite of the truth.
 
 Library deps only (numpy). No hardware -- full software loopback.
 
@@ -34,15 +40,16 @@ def modulate(bits, scheme, sps, fs):
     return bpsk_modulate(bits, sps)
 
 def demodulate(iq, scheme, sps, fs, nbits, recover=False):
+    mid = sps // 2                      # sample each symbol at its centre
     if scheme == "ook":
-        return ook_slice(ook_envelope(iq))[::sps][:nbits]
+        return ook_slice(ook_envelope(iq))[mid::sps][:nbits]
     if scheme == "fsk":
-        return fsk_demod(iq, fs)[sps // 2::sps][:nbits]
+        return fsk_demod(iq, fs, smooth_samples=sps // 2)[mid::sps][:nbits]
     # bpsk: optionally recover the carrier first (helps against CFO)
     if recover:
         iq = carrier_recovery(iq, method="costas", order=2)
     rec, _ = bpsk_demod(iq)
-    return rec[::sps][:nbits] if sps > 1 else rec[:nbits]
+    return rec[mid::sps][:nbits]
 
 def main():
     p = argparse.ArgumentParser(description="Sweep a packet over worsening SNR.")
@@ -78,7 +85,7 @@ def main():
         print(f"    {snr:>9}  {outcome}")
 
     print("\n[*] recovered/flagged/lost is what the ACK protocol keys off "
-          "(Phase D)")
+          "(two_station_link.py)")
     return 0
 
 if __name__ == "__main__":

@@ -25,7 +25,6 @@ Usage:
 """
 import argparse
 import sys
-import time
 
 import numpy as np
 
@@ -79,7 +78,9 @@ def main():
         rms = float(np.std(audio_block)) or 1e-12
         sys.stdout.write("\r  live audio " + meter_bar(to_db(rms, power=False)))
         sys.stdout.flush()
-        time.sleep(0.02)   # just to make the live update visible in a demo
+        # (no sleep here to slow the meter down for the eye: the profile
+        # below times every stage, this one included, and a sleep would
+        # show up as the "slowest stage")
 
     pipe = (Pipeline(source)
             .add(StreamingFIR(taps), "filter")

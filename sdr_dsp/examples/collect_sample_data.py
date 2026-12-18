@@ -1,14 +1,19 @@
 #! /usr/bin/python3
 """Collect sdr_dsp sample captures from a HackRF One. STRICTLY READ-ONLY.
 
-Records real IQ into `sample_data/` with SigMF sidecars, so the examples have
-something genuine to run against. Receive and sweep only -- this never
-transmits and never touches firmware.
+Records real IQ with SigMF sidecars into `./captures/` (or --out-dir), so the
+examples have something genuine to run against. Receive and sweep only -- this
+never transmits and never touches firmware.
+
+It deliberately does NOT write into the package's `sample_data/` folder: that
+holds the curated reference captures the regression tests pin by hash, and a
+fresh recording with the same name would silently replace them. Promote a
+capture you want to keep with `tools/promote_to_sample_data.py`.
 
 Why this exists in this form
 ----------------------------
 The sample capture originally shipped with sdr_dsp was recorded at the noise
-floor: it used about 3 of 127 available ADC counts, and every sample in the
+floor: it used about 2 of 128 available ADC counts, and every sample in the
 2 MB file was one of {-2, -1, 0, 1, 2}. The FM receiver ran on it perfectly
 and produced a WAV containing nothing but hiss, because there was no signal
 in the file to recover. The recording tool reported a summary at the time,
@@ -16,8 +21,8 @@ but nothing checked whether the numbers were any good.
 
 So this script does two things the previous one did not:
 
-1. **Searches for a working gain before recording.** It takes short test
-   captures into RAM and adjusts LNA/VGA until the signal occupies a healthy
+1. **Searches for a working gain before recording.** It takes short (50 ms)
+   test captures and adjusts amp/LNA/VGA until the signal occupies a healthy
    fraction of the converter's range -- high enough to be clear of the noise
    floor, low enough not to clip.
 
@@ -36,6 +41,7 @@ Usage:
     uv run python examples/collect_sample_data.py --band all --seconds 1.0
     uv run python examples/collect_sample_data.py --list
     uv run python examples/collect_sample_data.py --band fm --tune-only
+    uv run python examples/collect_sample_data.py --out-dir my_captures
 
 Legality: every preset here is receive-only, on bands that are lawful to
 listen to in most jurisdictions. Rules differ by country -- you are
@@ -47,7 +53,6 @@ import datetime
 import sys
 from pathlib import Path
 
-import numpy as np
 
 from sdr_dsp.core import capture_health, fm_pilot_excess_db, search_gain
 
@@ -62,15 +67,15 @@ except ModuleNotFoundError:
     sys.exit(1)
 
 
-HERE = Path(__file__).resolve().parent
-OUT_DIR = HERE.parent / "sample_data"
+# where captures go; main() sets it from --out-dir (default ./captures)
+OUT_DIR = Path("captures")
 
 # HackRF gain steps (hackrfpy snaps to these, but searching on-grid avoids
 # silently re-testing a gain we already tried).
 LNA_STEPS = list(range(0, 41, 8))     # 0..40 dB in 8 dB steps
 VGA_STEPS = list(range(0, 63, 2))     # 0..62 dB in 2 dB steps
 
-# Target window for peak ADC utilization, in counts out of 127. Below the
+# Target window for peak ADC utilization, in counts out of 128. Below the
 # floor there is nothing to demodulate; above the ceiling the converter
 # clips and the phase information is destroyed.
 TARGET_LO, TARGET_HI = 45.0, 110.0
@@ -137,13 +142,6 @@ BANDS = {
                  "the carrier check."),
     },
 }
-
-
-def _counts(iq):
-    """Peak ADC utilization in counts out of 127, from normalized samples."""
-    if len(iq) == 0:
-        return 0.0
-    return float(max(np.max(np.abs(iq.real)), np.max(np.abs(iq.imag)))) * 127.0
 
 
 def find_gain(h, band, args):
@@ -249,10 +247,10 @@ def collect_band(h, name, args):
     health = capture_health(iq, sr, channel_bw_hz=band["channel_bw_hz"])
     size_mb = iq_path.stat().st_size / 1e6
     print(f"   wrote {iq_path.name} ({size_mb:.1f} MB, {len(iq):,} samples)")
-    print(f"   peak {health['adc_counts']:.1f}/127 counts, channel "
-          f"{health['channel_excess_db']:+.1f} dB above band edges"
+    print(f"   peak {health['adc_counts']:.1f}/128 counts, channel "
+          f"{health['channel_excess_db']:+.1f} dB above the noise floor"
           if health["channel_excess_db"] is not None else
-          f"   peak {health['adc_counts']:.1f}/127 counts")
+          f"   peak {health['adc_counts']:.1f}/128 counts")
 
     expected = band["expect_signal"]
     if health["ok"]:
@@ -307,7 +305,7 @@ def collect_band(h, name, args):
 
 
 def write_readme(results, det):
-    """Regenerate sample_data/README.md so the data documents itself."""
+    """Write README.md next to the captures so the data documents itself."""
     path = OUT_DIR / "README.md"
     now = datetime.datetime.now().isoformat(timespec="seconds")
     fw = det["boards"][0].get("firmware") if det.get("boards") else "unknown"
@@ -348,15 +346,15 @@ def write_readme(results, det):
             f"{r['seconds']:g}s",
             f"- gain: LNA {r['lna']} dB, VGA {r['vga']} dB, amp "
             f"{'on' if r.get('amp') else 'off'}",
-            f"- peak level: {h['adc_counts']:.1f} of 127 ADC counts",
-            f"- channel vs band edges: {excess}",
+            f"- peak level: {h['adc_counts']:.1f} of 128 ADC counts",
+            f"- channel vs surrounding noise floor: {excess}",
             f"- **{verdict}**", "",
         ]
         if r.get("sweep"):
             lines += [f"  Sweep data: `{r['sweep'].name}`", ""]
 
     path.write_text("\n".join(lines), newline="\n")
-    print(f"\n   wrote {path.relative_to(OUT_DIR.parent)}")
+    print(f"\n   wrote {path}")
 
 
 def main():
@@ -380,7 +378,14 @@ def main():
                    help="run the gain search and report, record nothing")
     p.add_argument("--list", action="store_true",
                    help="describe the band presets and exit")
+    p.add_argument("--out-dir", default="captures",
+                   help="folder to record into (default: ./captures). "
+                        "Not the package's sample_data/, which holds the "
+                        "curated reference captures.")
     args = p.parse_args()
+
+    global OUT_DIR
+    OUT_DIR = Path(args.out_dir)
 
     if args.list:
         print("band presets:\n")
@@ -421,7 +426,7 @@ def main():
         write_readme(kept, det)
         total = sum(r["path"].stat().st_size for r in kept) / 1e6
         print(f"\n== done: {len(kept)} captures, ~{total:.1f} MB in "
-              f"{OUT_DIR.name}/ ==")
+              f"{OUT_DIR}/ ==")
         bad = [r for r in kept if not r["health"]["ok"] and r["expected"]]
         if bad:
             print(f"   {len(bad)} kept despite failing the health check "

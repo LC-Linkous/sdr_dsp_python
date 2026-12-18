@@ -37,7 +37,7 @@ stream at once.
 # ===========================================================================
 
 # The station to listen to, in Hz. 98.5e6 is 98.5 MHz.
-STATION_HZ = 103.5e6 #98.5e6
+STATION_HZ = 98.5e6
 
 VOLUME = 0.5              # 0..1 output level
 DEEMPHASIS_US = 75        # 75 in the Americas/South Korea, 50 most elsewhere
@@ -269,8 +269,10 @@ def main():
             f"({pilot_db:+.1f} dB): whatever the level is, it is not a "
             f"broadcast FM station")
     if health["ok"]:
-        print(f"[*] station present: channel "
-              f"{health['channel_excess_db']:+.1f} dB above the noise floor"
+        excess = health["channel_excess_db"]
+        print("[*] station present"
+              + (f": channel {excess:+.1f} dB above the noise floor"
+                 if excess is not None else "")
               + (f", pilot {pilot_db:+.1f} dB" if pilot_db is not None
                  else ""))
     else:

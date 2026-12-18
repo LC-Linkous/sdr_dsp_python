@@ -1,4 +1,4 @@
-"""Tests for the ARQ link protocol (TX Phase D).
+"""Tests for the ARQ link protocol.
 
 Covers the pure state machine (clean exchange, retransmit on loss, duplicate
 handling, retry-limit give-up), both window modes, record/replay exactness, and

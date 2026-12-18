@@ -25,8 +25,7 @@ from pathlib import Path
 
 import numpy as np
 
-from sdr_dsp.core import (capture_health, design_lowpass, fir_apply,
-                          fm_pilot_excess_db)
+from sdr_dsp.core import capture_health, decimate, fm_pilot_excess_db
 from sdr_dsp.io.sigmf import read_meta
 
 HERE = Path(__file__).resolve().parent
@@ -82,8 +81,10 @@ def main():
     health = capture_health(iq, rate, channel_bw_hz=200e3)
     pilot = fm_pilot_excess_db(iq, rate)
     ptxt = "n/a" if pilot is None else f"{pilot:+.1f} dB"
+    ex = health["channel_excess_db"]
+    etxt = "n/a" if ex is None else f"{ex:+.1f} dB"
     print(f"[*] source slice: {health['adc_counts']:.1f}/128 counts, "
-          f"channel {health['channel_excess_db']:+.1f} dB, pilot {ptxt}")
+          f"channel {etxt}, pilot {ptxt}")
     if not health["ok"]:
         raise SystemExit("REFUSED: source fails capture_health: "
                          + "; ".join(health["reasons"]))
@@ -92,11 +93,14 @@ def main():
                          f"({pilot} dB) -- not a verified FM station")
 
     # ---- channel-decimate, preserving the recorded level ------------------
+    # decimate() filters with its own anti-alias lowpass before keeping every
+    # decim-th sample, so nothing outside the new band folds into the channel.
+    # The first 10 outputs (its half_len) are the filter's start-up
+    # transient and are dropped. (fm_2Msps.iq as shipped was made with an
+    # earlier 16*decim+1-tap filter + plain [::decim]; its sidecar records
+    # its own provenance.)
     if decim > 1:
-        taps = design_lowpass(rate, 0.45 * OUT_RATE,
-                              num_taps=16 * decim + 1)
-        iq = fir_apply(iq, taps)[len(taps):]     # drop the transient
-        iq = iq[::decim]
+        iq = decimate(iq, decim)[10:]
     out_iq = iq[:int(OUT_RATE * args.seconds)]
 
     # The channel filter strips the out-of-channel energy that set the
@@ -111,10 +115,12 @@ def main():
     # re-validate at the output rate: the import must not have broken it
     health2 = capture_health(out_iq, OUT_RATE, channel_bw_hz=200e3)
     pilot2 = fm_pilot_excess_db(out_iq, OUT_RATE)
+    ex2 = health2["channel_excess_db"]
     print(f"[*] imported slice: {health2['adc_counts']:.1f}/128 counts, "
-          f"channel {health2['channel_excess_db']:+.1f} dB, "
-          f"pilot {pilot2:+.1f} dB")
-    if not health2["ok"] or pilot2 is None or pilot2 < PILOT_OK_DB:
+          f"channel {'n/a' if ex2 is None else f'{ex2:+.1f} dB'}, "
+          f"pilot {'n/a' if pilot2 is None else f'{pilot2:+.1f} dB'}")
+    if (not health2["ok"] or ex2 is None or pilot2 is None
+            or pilot2 < PILOT_OK_DB):
         raise SystemExit("REFUSED: the decimated slice fails validation -- "
                          "this is an import bug, not a source problem")
 

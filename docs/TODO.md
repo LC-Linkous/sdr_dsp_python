@@ -64,9 +64,6 @@ the bench.
       the reference. A naive version gives nonsense (the CFO rotates the
       constellation), so this needs design, not just wiring.
 - [ ] Transient (turn-on) fingerprint features. Needs hardware captures.
-- [ ] `tools/fetch_sample_data.py` stops at the first capture whose sidecar
-      has no sha256 or whose download does not match; it should report that
-      one as failed and carry on with the rest, as it does for network errors.
 
 ## Tooling and docs
 

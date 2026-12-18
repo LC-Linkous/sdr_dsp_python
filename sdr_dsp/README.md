@@ -44,6 +44,9 @@ installed at the OS level; file-based examples need none of that.
 
 ## Quickstart: hear a station
 
+Run from this directory in a clone: `sample_data/` is in the repository but
+not in the `pip` package.
+
 ```python
 from sdr_dsp import tune_to_baseband, design_lowpass, fir_apply, fm_demod
 from sdr_dsp.io import load_iq

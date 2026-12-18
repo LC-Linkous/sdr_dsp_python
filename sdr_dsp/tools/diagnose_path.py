@@ -9,8 +9,9 @@ lna=32/vga=20 -- the fm_reference values), through the same measuring code:
   B. a live capture via capture_array (the path preflight/gain-search use)
   C. a live capture to FILE + reload (the path that made the references)
 
-Run pointed at the fm_reference station so the station itself is a known
-quantity (it was stereo with a +23 dB pilot two days ago):
+Run it on a station you already have a verified reference capture of, so the
+station itself is a known quantity (stereo, with a strong pilot in the
+reference):
 
     uv run python tools/diagnose_path.py 103.7e6 \\
         --reference ../path/to/hackrfpy/tests/fm_reference/fm_103.7MHz_8Msps.iq
@@ -18,9 +19,9 @@ quantity (it was stereo with a +23 dB pilot two days ago):
 Readout:
   A high, B low, C low   -> live environment/board state changed; station or
                             antenna situation differs from capture day
-  A high, B low, C high  -> the capture_array path is the fault: collection
-                            tools switch to the file path, hackrfpy gets a
-                            bug report
+  A high, B low, C high  -> the capture_array path is the fault (this is what
+                            the 2026-09-20 run found on Windows; the
+                            collection tools have used the file path since)
   A high, B high, C high -> everything works; earlier failures were the
                             OTHER stations (e.g. mono broadcasters have no
                             pilot) -- rerun preflight with more candidates
@@ -31,9 +32,9 @@ Readout:
   kills the pilot exactly as observed. And if B' (settle-skipped) is much
   better than B, the fix is simply discarding the first half second.
 
-It also writes B and C demodulated to WAV next to this script -- EARS are
-the tiebreaker: glitchy/choppy audio = dropped samples; clean audio with a
-low pilot number = measurement problem.
+It also writes B and C demodulated to WAV in the current folder (or
+--out-dir) -- EARS are the tiebreaker: glitchy/choppy audio = dropped
+samples; clean audio with a low pilot number = measurement problem.
 
 SAFETY: receive-only.
 """
@@ -47,6 +48,7 @@ import numpy as np
 from sdr_dsp.core import (capture_health, deemphasis, design_lowpass,
                           fir_apply, fm_demod, fm_pilot_excess_db,
                           resample_poly)
+from sdr_dsp.sinks import write_wav
 
 RATE = 8_000_000
 SECONDS = 2.0
@@ -70,28 +72,22 @@ def measure(tag, iq, rate):
     p = fm_pilot_excess_db(iq, rate)
     off = carrier_offset_hz(iq, rate)
     ptxt = "  n/a" if p is None else f"{p:+5.1f}"
+    ex = h["channel_excess_db"]
+    etxt = "  n/a" if ex is None else f"{ex:+5.1f}"
     print(f"  {tag:34s} {h['adc_counts']:6.1f}/128  "
-          f"channel {h['channel_excess_db']:+5.1f} dB   pilot {ptxt} dB   "
+          f"channel {etxt} dB   pilot {ptxt} dB   "
           f"carrier {off / 1e3:+7.1f} kHz off center")
     return p
 
 
 def demod_to_wav(iq, rate, out_path):
-    import wave
     taps = design_lowpass(rate, 100e3, num_taps=201)
     iq = fir_apply(iq, taps)[len(taps):]
     audio = fm_demod(iq, deviation_hz=75e3, sample_rate=rate)
     audio = resample_poly(audio, 48_000, int(rate))
     audio = deemphasis(audio, 48_000)
     audio = fir_apply(audio, design_lowpass(48_000, 15_000, num_taps=101))
-    audio = audio[2000:]
-    peak = np.percentile(np.abs(audio), 99.9) or 1.0
-    pcm = np.clip(audio / peak * 0.9, -1, 1)
-    with wave.open(str(out_path), "wb") as w:
-        w.setnchannels(1)
-        w.setsampwidth(2)
-        w.setframerate(48_000)
-        w.writeframes((pcm * 32767).astype(np.int16).tobytes())
+    write_wav(out_path, audio[2000:], 48_000)
     print(f"      -> wrote {out_path} (listen to it)")
 
 
@@ -113,9 +109,12 @@ def main():
                     help="skip row B (capture_array): use after B has hung "
                          "or corrupted the device state, so row C runs from "
                          "a clean claim")
+    ap.add_argument("--out-dir", type=Path, default=Path("."),
+                    help="where to write the two WAVs (default: current folder)")
     args = ap.parse_args()
 
-    here = Path(__file__).resolve().parent
+    here = args.out_dir
+    here.mkdir(parents=True, exist_ok=True)
     n = int(RATE * args.seconds)
     print(f"station {args.freq / 1e6:g} MHz, {RATE / 1e6:g} Msps, "
           f"lna={LNA} vga={VGA} amp=off, {args.seconds:g}s\n")

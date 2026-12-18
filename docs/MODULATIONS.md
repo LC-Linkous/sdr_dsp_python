@@ -8,8 +8,10 @@ demonstrations below are out of scope by design.
 
 The status column is honest about what "supported" means:
 
-- **Supported** — works on real captures (given a reasonable signal). Tested on
-  synthetic ground truth; the algorithm is sound and not fragile.
+- **Supported** — the algorithm is sound and not fragile, and is tested on
+  synthetic ground truth. Of these, only FM has so far been validated on real
+  over-the-air captures; the rest are expected to work on a reasonable real
+  signal but have not yet been checked against one.
 - **Demonstrable** — works on a clean/strong capture or a known parameter (e.g.
   a known spreading code). The principle is real; robust low-SNR reception is
   not claimed.
@@ -48,10 +50,14 @@ The status column is honest about what "supported" means:
 Two families, told apart by what one output sample means:
 
 - **Sample-domain** demods (`am_demod`, `fm_demod`, `ssb_demod`, `dsb_sc_demod`,
-  `ook_slice`, `fsk_demod`, `fsk_demod_nlevel`, `dsss_despread`)
+  `ook_slice`, `fsk_demod`, `fsk_demod_nlevel`)
   return one bare array, one value per input sample (audio, or a per-sample
-  decision). Slicing to symbols is a separate step (`slice_to_symbols`);
-  `cw_decode` is the odd one out and returns the decoded text.
+  decision). The frequency discriminators (`fm_demod`, `fsk_demod`,
+  `fsk_demod_nlevel`) work on the phase step between neighbouring samples,
+  so they return one value fewer than they were given. Slicing to symbols is
+  a separate step (`slice_to_symbols`). Two are the odd ones out:
+  `dsss_despread` integrates over each code period and returns one value per
+  code period (per data symbol), and `cw_decode` returns the decoded text.
 - **Symbol-domain** demods (`bpsk_demod`, `dbpsk_demod`, `qpsk_demod`,
   `dqpsk_demod`, `psk8_demod`, `qam16_demod`) take one complex sample per
   symbol and return a `DemodResult` NamedTuple: `.bits` (0/1 array) and

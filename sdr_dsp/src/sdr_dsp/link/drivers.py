@@ -1,13 +1,13 @@
 """Drivers: turn the pure ARQ engine's intentions into actual I/O.
 
 The ARQ state machine only emits intentions and consumes events. A driver
-decides what an intention becomes. Three are provided / seamed here:
+decides what an intention becomes. Three are provided here:
 
-  - sim driver       : runs two engines over a transport (e.g. the Phase C
-                       channel or a perfect link), no hardware.
-  - replay driver    : feeds a recorded event log to one engine, zero TX.
-  - live driver seam : a transport interface a real-radio implementation fills
-                       in at Phase E (modulate + transmit + receive).
+  - sim driver  : runs two engines over a transport (e.g. the simulated
+                  channel from core.channel, or a perfect link), no hardware.
+  - replay driver : feeds a recorded event log to one engine, zero TX.
+  - live driver : LiveLink, one engine over a real TXSink + IQSource
+                  (modulate + transmit + receive).
 
 Plus an EventLog (structured, JSON-serializable, tool-friendly) and a
 convenience run_link() for the common simulated case.
@@ -163,7 +163,7 @@ def make_channel_transport(
     drop_predicate: optional callable() -> bool to force a drop (for demos).
 
     This is the bridge from the abstract protocol to the real DSP chain. It's how
-    the sim driver exercises the protocol over the Phase C channel.
+    the sim driver exercises the protocol over the simulated channel.
     """
     def transport(payload: bytes) -> tuple[bool, bytes | None]:
         if drop_predicate and drop_predicate():
@@ -274,18 +274,18 @@ def _payload_from_record(rec: dict[str, Any]) -> bytes:
 
 
 # ===========================================================================
-# Live driver: wire one ARQ engine to a real TXSink + IQSource (Phase E)
+# Live driver: wire one ARQ engine to a real TXSink + IQSource
 # ===========================================================================
 class LiveLink:
     """Drive one ARQ engine over real radio: a TXSink to transmit, an IQSource
-    to receive. The Phase E seam.
+    to receive.
 
     This is the structural bridge from the pure protocol to hardware. It turns
     the engine's ("tx", payload) intentions into modulate -> sink.transmit(), and
     turns received IQ into ("rx", payload, crc_ok) events fed back to the engine.
     It does NOT implement a radio -- it drives whatever TXSink/IQSource you give
-    it, so a LoopbackSink tests the wiring and a real device adapter (Phase E on
-    the bench) does the real thing.
+    it, so a LoopbackSink tests the wiring and a real device adapter on the
+    bench does the real thing.
 
     HONESTY: half-duplex turnaround timing, real device latency, and whether the
     tick-based timeouts map onto hardware are exactly the things that can only be
@@ -425,7 +425,7 @@ def run_link(
         log.save("exchange.json")          # then replay later with zero TX
 
     transport defaults to a perfect link; pass a channel transport (see
-    make_channel_transport) to run over the Phase C DSP chain.
+    make_channel_transport) to run over the simulated-channel DSP chain.
     """
     A = ARQ(window_size=window_size, timeout_ticks=timeout_ticks,
             max_retries=max_retries)

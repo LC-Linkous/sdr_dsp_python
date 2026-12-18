@@ -1,15 +1,15 @@
 #! /usr/bin/python3
-"""packet_loopback.py -- send a verifiable PACKET through the full chain (Phase B).
+"""packet_loopback.py -- send a verifiable PACKET through the full chain.
 
-Phase A could transmit a waveform; now we can transmit a framed PACKET that the
-receiver finds and validates. The frame is:
+modulate_demo.py transmits bare waveforms; this transmits a framed PACKET that
+the receiver finds and validates. The frame is:
     [preamble][sync word][length][payload][CRC]
 and the chain is:
     message -> build_frame -> modulate -> (channel) -> demod -> find_frames
 
 The CRC is the point: the receiver knows whether the payload arrived intact. We
 show a clean packet recovered, and a corrupted one caught by the CRC -- which is
-exactly what an ACK protocol (Phase D) will key off.
+exactly what an ACK protocol keys off (see two_station_link.py).
 
 Library deps only (numpy). No hardware -- full software loopback.
 
@@ -83,7 +83,7 @@ def main():
                   f"CRC {'OK' if recheck[0]['crc_ok'] else 'FAIL'} "
                   f"<- the CRC caught the bit error")
     print("\n[*] the CRC is what an ACK keys off: ACK a good frame, "
-          "retransmit a bad one (Phase D)")
+          "retransmit a bad one (two_station_link.py)")
     return 0
 
 if __name__ == "__main__":

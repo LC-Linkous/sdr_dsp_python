@@ -1,7 +1,7 @@
 #! /usr/bin/python3
-"""modulate_demo.py -- generate signals and decode them back (TX Phase A).
+"""modulate_demo.py -- generate signals and decode them back.
 
-The library can now TRANSMIT, not just receive: turn bits and messages into IQ.
+The library transmits as well as receives: it turns bits and messages into IQ.
 This demo proves each modulator by closing the loop -- modulate, then demodulate
 with the matching demod, entirely in software. demod(modulate(x)) == x is the
 whole point, and it needs no hardware.
@@ -64,8 +64,7 @@ def main():
         ber = np.mean(rec != bits[:len(rec)])
         print(f"   {name:5s} BER {ber:.4f}  {'(perfect)' if ber == 0 else ''}")
 
-    print("\n[*] every modulator round-trips through its demod -- "
-          "the library transmits now")
+    print("\n[*] every modulator round-trips through its demod")
 
     if args.plot:
         try:

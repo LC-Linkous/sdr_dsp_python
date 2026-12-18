@@ -9,7 +9,7 @@ gain/frequency you measured it at. This shows the whole workflow:
     measure a known reference -> derive a Calibration -> save it ->
     reload it later -> apply it to real captures.
 
-Most users won't have a calibrated source and should stay with dBfs. This is for
+Most users won't have a calibrated source and should stay with dBFS. This is for
 advanced users with a signal generator or a known reference.
 
 Library deps only (numpy). No hardware -- synthesizes a "known" reference so the

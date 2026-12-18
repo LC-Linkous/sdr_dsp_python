@@ -13,9 +13,9 @@ This document has been AI created based on existing documentation and a sweep of
 all functions. It's being human validated as development continues. 
 
 > **Status at time of writing:** RX path complete and, for **FM**, validated on
-> real over-the-air captures (§12, §14); TX path complete in software through
-> Phase E's seam (real radiation pending bench). The suite is green (count in
-> CI; `CHANGELOG.md` records it per release). Windowed (N>1) ARQ and cumulative ACK are validated correct under
+> real over-the-air captures (§12, §14); TX path complete in software up to the
+> device seam (`LiveLink` + a `TXSink`; real radiation pending bench). The suite
+> is green in CI. Windowed (N>1) ARQ and cumulative ACK are validated correct under
 > the loss-stress suites (§11.1); the honest remaining gaps are the
 > model-vs-reality limits in §11.2–11.7, the non-FM demods on real captures,
 > and the bench work in §12.
@@ -36,7 +36,7 @@ all functions. It's being human validated as development continues.
 10. Development workflow & testing discipline
 11. Known weaknesses & honest limitations
 12. What needs real hardware to validate
-13. Device fingerprinting: feature extraction & the impairment model
+13. Impairment modeling & feature extraction
 14. Sample data: what exists, what's needed
 15. Experiments to characterize real RX/TX behavior
 16. System flow diagrams (Mermaid + ASCII)
@@ -81,8 +81,11 @@ Five principles govern every decision in the codebase:
 for the FFT and `scipy.signal` for filter *coefficient design* only ("scipy
 designs the taps; we apply them"). Everything else — mixing, resampling,
 demodulation, recovery, framing — is implemented in the library. `scipy` is also
-used as a *test oracle* (design-time only), never as a runtime dependency for the
-actual signal operations.
+used as a *test oracle*. One deliberate exception applies a scipy filter at
+runtime: FM de-emphasis (`deemphasis`, `StreamingDeemphasis`) runs its one-pole
+IIR through `scipy.signal.lfilter`, because a recursive filter has no
+vectorized numpy form and a Python loop would be the slowest stage in the FM
+chain.
 
 **(b) Honest, user-controlled DSP.** Normalization, carrier-frequency-offset
 correction, AGC, calibration, recovery loops — all of these are **explicit and
@@ -379,13 +382,20 @@ for block in src.blocks():
 observation:
 ```python
 from sdr_dsp import Pipeline
-from sdr_dsp.core import tune_to_baseband, fm_demod
+from sdr_dsp.core import design_lowpass
+from sdr_dsp.stream import StreamingFIR, StreamingDecimator, StreamingFMDemod
 pipe = (Pipeline(src)
-        .add(lambda b: tune_to_baseband(b, fs, 200e3))
-        .add(lambda b: fm_demod(b, fs, 75e3))
-        .tap(lambda b: meter.update(b)))
+        .add(StreamingFIR(design_lowpass(fs, 100e3)), "filter")
+        .add(StreamingDecimator(8), "decimate")
+        .add(StreamingFMDemod(fs / 8, 75e3), "fm_demod")
+        .tap(lambda b: meter.update(b), "meter"))
 pipe.run()
 ```
+Use the `Streaming*` stages for anything with memory (filters, decimators,
+discriminators, resamplers). A stateless lambda such as
+`lambda b: fm_demod(b, fs, 75e3)` restarts at every block boundary and
+leaves a click or a filter transient at each one
+(`examples/live_pipeline_fm.py` shows both).
 
 **Demodulators available:** FM, AM, SSB, DSB-SC, CW, OOK, NASK, FSK (binary +
 N-level), BPSK, QPSK, 8-PSK, DBPSK, DQPSK, QAM-16, DSSS, FHSS. Each is a pure
@@ -487,7 +497,7 @@ and symbol conventions MUST match the demodulator (this is the #1 source of bugs
 
 1. **Write the modulator** in `core/modulate/digital.py`:
    ```python
-   def msk_modulate(bits, samples_per_symbol, sample_rate):
+   def msk_modulate(bits, sample_rate, samples_per_symbol):
        """MSK: continuous-phase FSK with deviation = rate/4. OUR code."""
        # ... implement; return complex64
    ```
@@ -503,7 +513,7 @@ and symbol conventions MUST match the demodulator (this is the #1 source of bugs
 4. **Write the round-trip test** in `tests/test_modulate.py`:
    ```python
    def test_msk_roundtrip(bits):
-       iq = msk_modulate(bits, 20, 1e6)
+       iq = msk_modulate(bits, 1e6, 20)
        rec = msk_demod(iq, 1e6, 20)
        assert np.mean(rec[:len(bits)] != bits) == 0   # BER 0
    ```
@@ -529,8 +539,9 @@ round-trip but with matched filtering before slicing.
 
 ### 9.7 What NOT to do
 - Don't reach into a device or a sink from a demod/mod — they are pure core.
-- Don't add a runtime scipy dependency for the actual operation (scipy is design-
-  time and test-oracle only).
+- Don't add a runtime scipy dependency for the actual operation (scipy designs
+  taps and serves as a test oracle; de-emphasis's `lfilter` is the one
+  documented exception, §2(a)).
 - Don't apply corrections silently. If MSK needs the carrier recovered first,
   document that and let the caller call `carrier_recovery`.
 
@@ -550,7 +561,8 @@ delay-sweep gap the closed-loop oracle had been missing.
 - *Round-trip tests* — `demod(modulate(x)) == x`, the inverse relationship as the
   oracle. Bit-exact for digital, correlation for analog.
 - *Naive-oracle tests* — the efficient algorithm vs the obvious slow one
-  (polyphase channelizer vs the N-loop, 0.996 correlation).
+  (the polyphase channelizer bank vs one `channelize` call per channel; with
+  delay compensation on, the default, they agree to ~1e-5).
 - *Property/stress tests* — the protocol under burst and random loss across many
   configurations and seeds.
 - *Hardware tests* — marked `@pytest.mark.hardware`, auto-skip without a device.
@@ -826,6 +838,10 @@ project. See §12 for the hardware-validation checklist this feeds into.
   with every parameter known (`tools/make_synthetic_sample.py` →
   `fm_synthetic_2Msps.iq`) is available as a fully-specified fixture.
 - `fm_sweep.csv` — a frequency sweep reference.
+- `hackrf_one/` — sidecars and health reports for two full-length 8 Msps
+  HackRF One FM recordings (98.1 and 103.7 MHz, 5 s each). Only the metadata
+  is in git; the 80 MB payloads are GitHub release assets, downloaded and
+  sha256-verified by `tools/fetch_sample_data.py`.
 
 **Development corpus** (`dev_data/`, collected by `tools/collect_dev_data.py`;
 not shipped, regenerable): a structured FM set from one station — clean
@@ -842,7 +858,9 @@ board→antenna→station→quiet preflight that precedes a collection session.
   synthesis. (FM is now covered by the real sample above; the digital
   schemes are not yet.)
 - **A captured ARQ exchange** — a real two-station EventLog + the corresponding
-  SigMF IQ, so the protocol can be replayed and the pcap converter exercised.
+  SigMF IQ, so the protocol can be replayed against reality (and, if the pcap
+  converter sketched in `docs/notes/PCAP_CONVERTER_NOTE.md` is built, viewed in
+  Wireshark).
 - **A calibration reference capture** — a signal of known absolute power, to
   validate `compute_cal_offset` / `power_dbm`.
 - **A multipath / fading capture** — to expose where the AWGN-only channel model
@@ -873,7 +891,7 @@ sample capture is never again a file nobody can vouch for.
 Concrete experiments to run with the HackRF One (and other RF gear) to get the
 data the simulation can't provide. Ordered roughly easiest → hardest.
 
-### 14.1 RX characterization (no transmit, lowest risk)
+### 15.1 RX characterization (no transmit, lowest risk)
 1. **Noise floor & SNR mapping.** Capture with no signal, measure the noise floor
    (`power_dbfs`). Then capture a known signal at varying generator output levels;
    plot measured SNR (`snr_db`) vs generator level. Establishes the real SNR
@@ -890,7 +908,7 @@ data the simulation can't provide. Ordered roughly easiest → hardest.
    amplitude; run the AGC; inspect the gain trace. Confirms the AGC settles on
    real envelopes, not just synthetic steps.
 
-### 14.2 Wired TX/RX (transmit, but contained)
+### 15.2 Wired TX/RX (transmit, but contained)
 5. **Wired one-way packet.** TX → attenuator → RX coax. Transmit a framed packet
    (OOK/FSK first — most robust); confirm `find_frames` recovers it with good
    CRC. The first real proof the TX path works. Vary attenuation to find the
@@ -900,26 +918,27 @@ data the simulation can't provide. Ordered roughly easiest → hardest.
    timeout. Do it per device.
 7. **Wired ARQ exchange.** Run a real two-station stop-and-wait exchange over the
    wired link; record the EventLog. Replay it (zero TX) to confirm the recording
-   reproduces. Convert to pcap, open in Wireshark.
+   reproduces. (Viewing it in Wireshark needs the pcap converter, which is a
+   design note only: `docs/notes/PCAP_CONVERTER_NOTE.md`.)
 
-### 14.3 Over-the-air (only where legal/licensed)
+### 15.3 Over-the-air (only where legal/licensed)
 8. **Short-range OTA packet.** Same as the wired packet test but radiating, on a
    permitted band at minimal power. Confirms the antenna path.
 9. **Real lossy-link ARQ.** An exchange over a genuinely lossy OTA link;
    measure retransmit rate vs the simulated prediction. This is the experiment
    that would validate (or break) the windowed mode of §11.1.
 
-### 14.4 What each experiment feeds back
+### 15.4 What each experiment feeds back
 - Experiments 1–3 calibrate the *channel model* against reality.
 - Experiments 5–6 produce the *timing constants* the protocol needs.
-- Experiments 7–9 produce the *captured exchanges* (§13) that become regression
-  fixtures and the basis for the pcap tooling.
+- Experiments 7–9 produce the *captured exchanges* (§14) that become regression
+  fixtures and the basis for any pcap tooling.
 
 ---
 
 ## 16. System flow diagrams
 
-### 15.1 The ARQ engine — event/intention model (Mermaid)
+### 16.1 The ARQ engine — event/intention model (Mermaid)
 
 ```mermaid
 flowchart TB
@@ -936,7 +955,7 @@ flowchart TB
     end
 
     subgraph DRIVER["driver (I/O)"]
-        SIM[sim: Phase C channel]
+        SIM[sim: simulated channel]
         REPLAY[replay: from JSON log]
         LIVE[live: real radio TXSink+IQSource]
     end
@@ -953,7 +972,7 @@ flowchart TB
     REPLAY -.- LIVE
 ```
 
-### 15.2 Full TX→RX signal & protocol flow (Mermaid)
+### 16.2 Full TX→RX signal & protocol flow (Mermaid)
 
 ```mermaid
 flowchart LR
@@ -972,22 +991,26 @@ or apply_channel sim"}}
     UP --> ARQ["ARQ engine: deliver / ack / retransmit"]
 ```
 
-### 15.3 Layer dependency (ASCII, the load-bearing invariant)
+### 16.3 Layer dependency (ASCII, the load-bearing invariant)
 
 ```
    application / examples
             │  (may import anything below)
    ┌────────┼─────────┬──────────┬─────────┐
 sources   sinks    stream      link      io       ← orchestration peers
-   │        │         │          │        │          (import core; not each
-   └────────┴────┬────┴──────────┴────────┘           other, not devices)
+   │        │         │          │        │          (import core; never
+   └────────┴────┬────┴──────────┴────────┘           devices)
                  │
                core/                                  ← pure DSP
                  │                                       (imports ONLY numpy,
               numpy/scipy                                 scipy; never upward)
 ```
+Peers do import each other in a few one-way places: `sources` and `sinks`
+use `io` to read and write files, `sinks` also uses `core`, and `stream` and
+`link` name `sources`/`sinks` types for type checking only. None of them
+imports a device library.
 
-### 15.4 The record/replay property (ASCII)
+### 16.4 The record/replay property (ASCII)
 
 ```
   LIVE RUN (once, real radio):

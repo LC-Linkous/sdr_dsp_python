@@ -1,4 +1,4 @@
-"""FM carrier-frequency-offset estimation and correction (Phase B, step 3).
+"""FM carrier-frequency-offset estimation and correction.
 
 Two grounds of truth:
 

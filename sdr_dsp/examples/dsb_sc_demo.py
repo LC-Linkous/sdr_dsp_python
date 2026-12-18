@@ -48,8 +48,9 @@ def main():
     audio = dsb_sc_demod(dsbsc, fs)
     spec = np.abs(np.fft.rfft(audio * np.hanning(len(audio))))
     freqs = np.fft.rfftfreq(len(audio), 1 / fs)
-    strong = sorted(freqs[np.argsort(spec)[-20:]])
-    tones = sorted(set(int(round(f / 100) * 100) for f in strong if f > 100))
+    # tones = bins within 20 dB of the strongest (the noise sits far lower)
+    strong = freqs[(spec > 0.1 * spec.max()) & (freqs > 100)]
+    tones = sorted(set(int(round(f / 100) * 100) for f in strong))
     print(f"[*] recovered tones near: {tones[:4]} Hz (expect 600, 1500)")
 
     # show the carrier difference: AM has a DC/carrier spike, DSB-SC doesn't

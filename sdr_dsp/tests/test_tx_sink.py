@@ -1,4 +1,4 @@
-"""Tests for the transmit-side device seam (TX Phase E).
+"""Tests for the transmit-side device seam.
 
 What CAN be tested in software: the TXSink protocol, the LoopbackSink, the
 LiveLink wiring (protocol genuinely drives a sink), and the device-adapter

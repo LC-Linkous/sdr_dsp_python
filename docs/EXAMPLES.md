@@ -47,7 +47,7 @@ The fast setup for everything: `uv sync --extra examples`.
 
 | Example | What it does | Needs |
 |---|---|---|
-| `channelizer.py` | Pull one narrow channel out of a wide capture: tune → filter → decimate, tied together. | plot |
+| `channelizer.py` | Pull one narrow channel out of a wide capture: tune → filter → decimate, tied together. | |
 
 ## Analog demodulation
 
@@ -87,10 +87,10 @@ The TX arc, in build order — each script is one phase of "the library can now 
 
 | Example | What it does | Needs |
 |---|---|---|
-| `modulate_demo.py` | Phase A: generate signals and decode them back. Proves each modulator by closing the loop — `demod(modulate(x)) == x`, entirely in software. | plot |
-| `packet_loopback.py` | Phase B: send a verifiable *packet* — `[preamble][sync][length][payload][CRC]` — through frame → modulate → channel → demod → `find_frames`, with the CRC deciding whether it survived. | |
-| `channel_sweep.py` | Phase C: send a framed packet through worsening simulated channels (SNR sweep, optional CFO) and report where the link breaks. | |
-| `two_station_link.py` | Phase D, the capstone: two stations exchanging acked messages over the ARQ link protocol, with a forced frame drop showing a retransmit — all in software. The template to copy for bench work. | |
+| `modulate_demo.py` | Generate signals and decode them back. Proves each modulator by closing the loop — `demod(modulate(x)) == x`, entirely in software. | plot |
+| `packet_loopback.py` | Send a verifiable *packet* — `[preamble][sync][length][payload][CRC]` — through frame → modulate → channel → demod → `find_frames`, with the CRC deciding whether it survived. | |
+| `channel_sweep.py` | Send a framed packet through worsening simulated channels (SNR sweep, optional CFO) and report where the link breaks. | |
+| `two_station_link.py` | The capstone: two stations exchanging acked messages over the ARQ link protocol, with a forced frame drop showing a retransmit — all in software. `--save` records the exchange and `--replay` plays it back with no transmission (use the same `--window` for both). The template to copy for bench work. | |
 | `transmit_examples.py` | Across the sink seam: for each of OOK / FSK / BPSK / QPSK, build a real frame, modulate it, key it out through a `TXSink` (the loopback sink by default), read it back and decode it. Proves `demod(modulate(x)) == x` through the same protocol boundary a real radio sits behind. | |
 
 ## Measurement & detection
@@ -119,7 +119,7 @@ library; see §13 of [`sdr_dsp_REFERENCE.md`](sdr_dsp_REFERENCE.md).)
 
 | Example | What it does | Needs |
 |---|---|---|
-| `live_pipeline_fm.py` | Streaming FM demod with a live level-meter tap — the "watch it happen" demo. Runs on a file or a HackRF. | plot |
+| `live_pipeline_fm.py` | Streaming FM demod with a live text level-meter tap and a per-stage timing profile — the "watch it happen" demo. Runs on a capture file, or on a synthetic station with no arguments. | |
 
 ## Live hardware (HackRF)
 
@@ -131,9 +131,9 @@ library; see §13 of [`sdr_dsp_REFERENCE.md`](sdr_dsp_REFERENCE.md).)
 | `live_433_capture.py` | Capture a 433 MHz burst (e.g. a key fob) and save it for the OOK/FSK decoders to run on offline. | HW |
 | `live_fm_listen.py` | Tune an FM station and play it through your speakers in real time. | HW, audio |
 | `live_spectrum.py` | Live spectrum display from the HackRF — "what's on this frequency right now?" | HW, plot |
-| `fm_band_explorer.py` | Interactive: sweep the FM band, click a station, tune it live and listen. Built for answering "why am I not hearing anything?" — the sweep, the detected peaks and the tuned channel's pilot check are on screen at once. | HW, plot, audio |
-| `collect_sample_data.py` | The read-only collection tool behind `sample_data/`: records real captures with SigMF sidecars and provenance so the file-based examples have genuine signals to run against. Receive and sweep only; never transmits. | HW |
-| `sdr_adapter_template.py` | A fill-in-the-blanks adapter for a *new* SDR: copy it, complete the four marked spots, and you have an `IQSource` (and optionally a `TXSink`) the core drives with no change to `src/`. Not run directly; the modularity claim made concrete. | |
+| `fm_band_explorer.py` | Interactive: sweep the FM band, click a station, and watch the tuned channel live. Built for answering "why am I not hearing anything?" — the band sweep with detected peaks, the tuned channel's spectrum, and its ADC level and channel-above-noise readout are on screen at once. Visual only (no audio); `--simulate` runs it without a radio. | HW, plot |
+| `collect_sample_data.py` | Read-only collection tool: records real captures with SigMF sidecars and a health check into `./captures/` (or `--out-dir`), so the file-based examples have genuine signals to run against. It never writes into `sample_data/`; promote a capture there with `tools/promote_to_sample_data.py`. Receive and sweep only; never transmits. | HW |
+| `sdr_adapter_template.py` | A fill-in-the-blanks adapter for a *new* SDR: copy it, complete the four marked spots, and you have an `IQSource` (and optionally a `TXSink`) the core drives with no change to `src/`. Running it as-is drives a fake device through the same checks; the modularity claim made concrete. | |
 
 ---
 

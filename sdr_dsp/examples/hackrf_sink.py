@@ -33,10 +33,10 @@ class HackRFSink:
     accidental transmission.
 
     Args:
+        sample_rate: sample rate (Hz).
         center_freq: TX center frequency (Hz). YOUR responsibility to ensure
                      this is legal for your location and license.
-        sample_rate: sample rate (Hz).
-        tx_gain:     IF/TX gain (device units).
+        tx_gain:     TX VGA gain in dB (hackrfpy's txvga, 0-47).
         armed:       must be True to actually transmit. Default False.
     """
 
@@ -75,9 +75,14 @@ class HackRFSink:
                 "any risk of accidental transmission.)")
         if self._dev is None:
             self._open()
-        # --- the one device-specific line, left for bench enablement: ---
-        # convert complex64 -> the device's TX sample format and send:
-        #   self._dev.transmit(iq, center_freq=self.center_freq, ...)
+        # --- the device-specific part, left for bench enablement. hackrfpy
+        # (1.2) transmits from a FILE of interleaved int8 IQ, after an
+        # explicit switch into TX mode:
+        #   path = <a temp file>
+        #   Path(path).write_bytes(hackrfpy.encode_iq(iq))
+        #   self._dev.set_mode("tx")
+        #   self._dev.transmit(self.center_freq, self.sample_rate, path,
+        #                      txvga=self.tx_gain, num_samples=len(iq))
         raise NotImplementedError(
             "Enable the hackrfpy TX call here on the bench, with a wired/"
             "attenuated setup. Left unimplemented so software can't pretend to "

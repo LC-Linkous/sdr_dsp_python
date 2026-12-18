@@ -29,8 +29,10 @@ def main():
     p.add_argument("--out", default="keyfob_433.iq")
     args = p.parse_args()
 
+    # check for hackrfpy here: the adapter only imports it when constructed
+    from hackrf_capture import HackRFCapture
     try:
-        from hackrf_capture import HackRFCapture
+        import hackrfpy  # noqa: F401
     except ImportError as e:
         print(f"needs hackrfpy: pip install hackrfpy  ({e})", file=sys.stderr)
         return 1

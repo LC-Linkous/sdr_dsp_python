@@ -2,12 +2,15 @@
 """ssb_receiver.py -- demodulate single-sideband (SSB) voice to audio.
 
 SSB is how ham, marine, and aviation HF voice is transmitted: one sideband of an
-AM signal, carrier suppressed -- efficient, but it sounds like a duck until you
-demodulate the right sideband. The chain:
+AM signal, carrier suppressed -- efficient, but it has to be tuned within a few
+tens of Hz (mistuned SSB is the familiar "Donald Duck" voice) and demodulated on
+the right sideband. The chain:
     load IQ -> (tune) -> SSB demod (USB or LSB) -> resample -> WAV.
 
-Selecting the wrong sideband gives garbled audio, which is itself a good
-demonstration of why sideband choice matters.
+Selecting the wrong sideband rejects the very signal you want: on the clean
+synthetic USB demo, --sideband lsb gives near silence. (On a real band it gives
+whatever happens to be on the other side of the carrier, often another station
+or noise.)
 
 Library deps only (numpy). No hardware -- runs on a capture, or synthesizes a
 USB test signal.

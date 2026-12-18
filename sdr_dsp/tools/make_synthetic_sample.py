@@ -1,8 +1,8 @@
 #! /usr/bin/python3
 """Generate a synthetic broadcast-FM capture for sample_data. Deterministic.
 
-The shipped sample capture must contain a station, and until a good
-over-the-air recording exists, this makes one from scratch: a full stereo
+A companion to the real over-the-air fm_2Msps.iq: this makes a station from
+scratch, so every parameter is known. It is a full stereo
 multiplex (L+R, 19 kHz pilot, 38 kHz DSB-SC L-R, a small RDS-like carrier at
 57 kHz), pre-emphasized, frequency-modulated at 75 kHz peak deviation, with
 receiver-like impairments stamped on top (noise, DC offset, a small carrier
@@ -36,7 +36,8 @@ FS = 2_000_000          # capture sample rate
 AUDIO_FS = 48_000       # rate the program material is composed at
 DEVIATION = 75_000      # peak deviation, Hz
 PILOT_HZ = 19_000
-PILOT_LEVEL = 0.09      # ~9% of deviation, per broadcast practice
+PILOT_LEVEL = 0.09      # before the peak normalization; lands at ~8-9% of
+                        # peak deviation, per broadcast practice (tested)
 RDS_LEVEL = 0.03
 CFO_HZ = 240.0          # small tuning error, like a real capture
 DC_COUNTS = 1.2         # LO-leakage DC offset, in ADC counts
@@ -93,10 +94,15 @@ def make_program(n, fs, rng):
 
 
 def preemphasize(x, fs, tau_us=75.0):
-    """Broadcast pre-emphasis: the inverse of the receiver's one-pole
-    de-emphasis y[n] = a*x[n] + (1-a)*y[n-1], a = dt/(tau+dt)."""
+    """Broadcast pre-emphasis, unity gain at DC: the exact inverse of the
+    one-pole de-emphasis y[n] = a*x[n] + (1-a)*y[n-1], a = dt/(tau+dt).
+
+    (The library's deemphasis() discretizes the same 75 us network with the
+    bilinear transform instead; the two agree within a dB across the audio
+    band. The bilinear form's inverse has a pole at Nyquist, so it is not
+    used here.)"""
     a = (1.0 / fs) / (tau_us * 1e-6 + 1.0 / fs)
-    return sig.lfilter([1.0, -(1.0 - a)], [a], x) * a  # unity at DC
+    return sig.lfilter([1.0, -(1.0 - a)], [a], x)
 
 
 def make_capture(seconds, seed=20260914):

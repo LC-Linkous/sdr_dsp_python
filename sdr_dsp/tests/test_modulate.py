@@ -1,4 +1,4 @@
-"""Tests for the modulators (Phase A of TX).
+"""Tests for the modulators.
 
 The defining discipline: each modulator is the inverse of a demod, so the test
 is the round-trip -- demod(modulate(x)) recovers x. Analog round-trips are

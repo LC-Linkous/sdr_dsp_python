@@ -13,7 +13,7 @@ anything?". Three things on screen at once:
   BOTTOM  a live narrowband view of the tuned channel, refreshed a few times
           a second, so you can see the channel you are actually sitting on.
 
-  READOUT ADC counts and how far the channel stands above the band edges,
+  READOUT ADC counts and how far the channel stands above the noise floor,
           which are the two numbers that distinguish "no signal", "gain too
           low", and "gain too high" from each other.
 
@@ -189,7 +189,7 @@ class Radio:
             z = np.exp(1j * 2 * np.pi * 75e3 * np.cumsum(msg) / rate) * amp
             z = z + (rng.standard_normal(n) + 1j * rng.standard_normal(n)) * 1.5
             return ((np.round(z.real) + 1j * np.round(z.imag))
-                    / 127.0).astype(np.complex64)
+                    / 128.0).astype(np.complex64)
         # File-path capture, NOT capture_array: at 8 Msps the stdout-pipe
         # path has been observed to corrupt phase on Windows while power
         # stats stay healthy (see sources/probe.py). The snapshot feeds
@@ -325,10 +325,10 @@ def run_ui(radio, start_hz):
                    " | ".join(r.split(",")[0] for r in h["reasons"]))
         readout.set_text(
             f"{freq/1e6:7.1f} MHz   lna {state['lna']:2d} vga {state['vga']:2d}"
-            f"   peak {h['adc_counts']:5.1f}/127"
+            f"   peak {h['adc_counts']:5.1f}/128"
             f"   channel {excess:+6.1f} dB   {verdict}"
             if excess is not None else
-            f"{freq/1e6:7.1f} MHz   peak {h['adc_counts']:5.1f}/127")
+            f"{freq/1e6:7.1f} MHz   peak {h['adc_counts']:5.1f}/128")
         return chan_line,
 
     from matplotlib.animation import FuncAnimation

@@ -207,7 +207,7 @@ def test_empty_dev_dir_is_reported(tmp_path, sample_dir):
 
 
 def test_readme_is_regenerated_with_the_promoted_files(corpus, sample_dir):
-    _run(corpus)
+    _run(corpus, ["--write-readme"])
     text = (sample_dir / "README.md").read_text()
     assert "fm_2Msps.iq" in text
     assert "--tune 250000" in text or "--tune 250" in text, (
@@ -215,6 +215,36 @@ def test_readme_is_regenerated_with_the_promoted_files(corpus, sample_dir):
     assert "on purpose" in text, (
         "the deliberately-empty fixtures need explaining, or someone will "
         "file a bug against them")
+
+
+def test_readme_is_left_alone_by_default(corpus, sample_dir):
+    (sample_dir / "README.md").write_text("hand-written\n")
+    assert _run(corpus) == 0
+    assert (sample_dir / "README.md").read_text() == "hand-written\n"
+
+
+def test_existing_sample_is_not_replaced_without_overwrite(corpus, sample_dir):
+    """fm_2Msps.iq is the pinned reference; a rerun must not clobber it."""
+    (sample_dir / "fm_2Msps.iq").write_bytes(b"the curated reference")
+    rc = _run(corpus)
+    assert rc == 1, "the skipped file should be reported"
+    assert (sample_dir / "fm_2Msps.iq").read_bytes() == b"the curated reference"
+    assert (sample_dir / "fm_offset_250k.iq").exists(), (
+        "one protected file should not block the others")
+    assert _run(corpus, ["--overwrite"]) == 0
+    assert (sample_dir / "fm_2Msps.iq").read_bytes() != b"the curated reference"
+
+
+def test_manifest_is_merged_not_replaced(corpus, sample_dir):
+    (sample_dir / "manifest.json").write_text(json.dumps(
+        {"captures": [{"dest": "older_capture", "why": "kept"},
+                      {"dest": "fm_weak", "why": "stale entry"}]}))
+    _run(corpus)
+    mani = json.loads((sample_dir / "manifest.json").read_text())
+    by_dest = {c["dest"]: c for c in mani["captures"]}
+    assert by_dest["older_capture"]["why"] == "kept"
+    assert by_dest["fm_weak"]["why"] != "stale entry"
+    assert len(mani["captures"]) == len(by_dest), "duplicate entries"
 
 
 def test_promote_list_targets_are_unique():

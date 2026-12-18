@@ -14,7 +14,7 @@ Library deps only (numpy). No hardware -- runs on a saved capture.
 
 Usage:
     python examples/am_receiver.py capture.iq --out am_audio.wav
-    python examples/am_receiver.py capture.iq --tune -50e3 --audio-bw 8e3
+    python examples/am_receiver.py capture.iq --tune -50e3 --channel-bw 16e3
 """
 import argparse
 import sys
@@ -38,8 +38,9 @@ def main():
     p.add_argument("--out", default="am_audio.wav")
     p.add_argument("--tune", type=float, default=0.0,
                    help="tune offset Hz if station isn't at capture center")
-    p.add_argument("--audio-bw", type=float, default=8_000,
-                   help="AM channel half-bandwidth (Hz); AM voice is narrow")
+    p.add_argument("--channel-bw", type=float, default=16_000,
+                   help="full width of the AM channel in Hz (default 16e3: "
+                        "+/-8 kHz, enough for AM voice)")
     p.add_argument("--no-check", action="store_true",
                    help="skip the capture health check")
     args = p.parse_args()
@@ -57,22 +58,28 @@ def main():
         print(f"[*] tuning {args.tune/1e3:g} kHz to baseband")
         iq = frequency_shift(iq, fs, -args.tune)
 
-    # is there anything here to demodulate?
+    # is there anything here to demodulate? The stuck-DC check is switched
+    # off: once an AM station is tuned to baseband its carrier IS a DC
+    # component (usually the strongest thing in the record), so that check
+    # would fire on every healthy AM signal.
     if not args.no_check:
-        health = capture_health(iq, fs, channel_bw_hz=2 * args.audio_bw)
+        health = capture_health(iq, fs, channel_bw_hz=args.channel_bw,
+                                max_dc_ratio=float("inf"))
         if health["ok"]:
-            print(f"[*] capture peaks at ~{health['adc_counts']:.0f} of 127 "
-                  f"ADC counts, channel "
-                  f"{health['channel_excess_db']:+.1f} dB above the band edges")
+            excess = health["channel_excess_db"]
+            print(f"[*] capture peaks at ~{health['adc_counts']:.0f} of 128 "
+                  f"ADC counts"
+                  + (f", channel {excess:+.1f} dB above the surrounding "
+                     f"noise floor" if excess is not None else ""))
         else:
             for reason in health["reasons"]:
                 print(f"[!] {reason}")
             print("[!] continuing anyway -- expect noise in the output WAV.")
 
     # lowpass to the (narrow) AM channel
-    taps = design_lowpass(fs, args.audio_bw, num_taps=CHANNEL_TAPS)
+    taps = design_lowpass(fs, args.channel_bw / 2, num_taps=CHANNEL_TAPS)
     iq = fir_apply(iq, taps)
-    print(f"[*] filtered to +/-{args.audio_bw/1e3:g} kHz channel")
+    print(f"[*] filtered to +/-{args.channel_bw/2e3:g} kHz channel")
 
     # Drop the filter's startup transient. fir_apply is causal, so the first
     # (len(taps) - 1) samples are convolved against an empty delay line. The

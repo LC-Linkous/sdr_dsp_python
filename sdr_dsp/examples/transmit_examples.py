@@ -1,6 +1,6 @@
 #! /usr/bin/python3
 """transmit_examples.py -- modulate the library's own schemes as framed packets
-and key them out through a TXSink (TX Phase C).
+and key them out through a TXSink.
 
 For each of OOK / FSK / BPSK / QPSK this builds a real frame
 (build_frame -> bits), modulates it, hands the IQ to a TXSink, then reads it
@@ -100,7 +100,7 @@ def _demod_qpsk(iq):
     # a whole number of symbols), so we decimate at the symbol centres directly;
     # under an unknown real-channel delay you would recover timing with
     # symbol_sync (and the carrier with carrier_recovery) first -- that is the
-    # Phase E two-SDR path, not this offline generation proof.
+    # two-radio bench path, not this offline generation proof.
     symbols = iq[SPS // 2::SPS]
     bits, _ = qpsk_demod(symbols)
     return bits
@@ -182,7 +182,7 @@ def wire_to_hackrf(payload, schemes):
             print(f"          reached the device seam and stopped: "
                   f"{type(e).__name__}")
     print("\n[*] the guard is the point: the stack wires end-to-end in software; "
-          "keying a\n    real radio is the two-SDR bench step (Phase E), on a "
+          "keying a\n    real radio is the two-SDR bench step, on a "
           "legal, wired setup.")
     return True
 

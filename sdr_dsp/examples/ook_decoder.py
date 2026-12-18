@@ -22,7 +22,7 @@ import numpy as np
 
 from sdr_dsp.io import load_iq
 from sdr_dsp.core import (
-    ook_envelope, ook_slice, estimate_symbol_rate, slice_to_symbols, edges,
+    ook_envelope, ook_slice, estimate_symbol_rate, slice_to_symbols,
 )
 
 def main():
@@ -32,10 +32,15 @@ def main():
                    help="envelope slice level (default: auto midpoint)")
     p.add_argument("--smooth", type=int, default=0,
                    help="moving-average the envelope over N samples first")
+    p.add_argument("--rate", type=float, default=None,
+                   help="sample rate in Hz, if the sidecar does not give one")
     args = p.parse_args()
 
     iq, meta = load_iq(args.iq_file)
-    fs = float(meta.get("global", {}).get("core:sample_rate", 0.0))
+    fs = float(meta.get("global", {}).get("core:sample_rate", 0.0)) or (args.rate or 0.0)
+    if fs <= 0:
+        print("error: the sidecar has no sample rate; pass --rate", file=sys.stderr)
+        return 1
     print(f"[*] loaded {len(iq):,} samples @ {fs/1e6:g} Msps")
 
     # 1. envelope
@@ -62,14 +67,12 @@ def main():
         print("[!] no transitions found -- nothing to decode")
         return 1
     print(f"[*] symbol period ~ {spb:.0f} samples "
-          f"({sym_rate/1e3:.2f} ksym/s)" if fs else
-          f"[*] symbol period ~ {spb:.0f} samples")
+          f"({sym_rate/1e3:.2f} ksym/s)")
 
-    # 5. collapse to symbols/bits
-    syms = slice_to_symbols(bits, spb)
-    # trim leading/trailing idle (long runs of the idle level)
-    _, runs, vals = edges(bits)
-    print(f"[*] {len(syms)} symbols recovered\n")
+    # 5. collapse to symbols/bits, then trim the idle (off) time before the
+    #    first pulse and after the last one: it is silence, not data
+    syms = np.trim_zeros(np.asarray(slice_to_symbols(bits, spb)))
+    print(f"[*] {len(syms)} symbols recovered (leading/trailing idle trimmed)\n")
 
     bitstr = "".join(str(b) for b in syms)
     # print in byte-ish groups for readability

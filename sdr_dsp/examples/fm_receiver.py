@@ -31,7 +31,7 @@ import numpy as np
 
 from sdr_dsp.core import (
     design_lowpass, fir_apply, fm_demod, resample_poly, frequency_shift,
-    deemphasis, capture_health, fm_pilot_excess_db, fm_stereo_decode,
+    deemphasis, capture_health, fm_pilot_excess_db, fm_stereo_decode, decimate,
 )
 from sdr_dsp.sinks import write_wav
 
@@ -49,8 +49,9 @@ def main():
     p.add_argument("--out", default="fm_audio.wav")
     p.add_argument("--tune", type=float, default=0.0,
                    help="tune offset Hz if station isn't at capture center")
-    p.add_argument("--audio-bw", type=float, default=100_000,
-                   help="post-demod channel bandwidth (Hz)")
+    p.add_argument("--channel-bw", type=float, default=200_000,
+                   help="full width of the FM channel kept before "
+                        "demodulation, Hz (default 200e3: +/-100 kHz)")
     p.add_argument("--no-check", action="store_true",
                    help="skip the capture health check")
     p.add_argument("--stereo", action="store_true",
@@ -70,8 +71,8 @@ def main():
     if fs <= 0:
         print("error: sample rate missing from metadata", file=sys.stderr)
         return 1
-    if not 0 < args.audio_bw < fs / 2:
-        print(f"error: --audio-bw must be in (0, {fs/2:g}) Hz", file=sys.stderr)
+    if not 0 < args.channel_bw < fs:
+        print(f"error: --channel-bw must be in (0, {fs:g}) Hz", file=sys.stderr)
         return 2
     if len(iq) < 10 * CHANNEL_TAPS:
         print(f"error: capture too short ({len(iq)} samples) to filter and "
@@ -85,13 +86,14 @@ def main():
 
     # health check runs after tuning, so it inspects the channel we'll demod
     if not args.no_check:
-        health = capture_health(iq, fs, channel_bw_hz=2 * args.audio_bw)
+        health = capture_health(iq, fs, channel_bw_hz=args.channel_bw)
         pilot_db = fm_pilot_excess_db(iq, fs)
         if health["ok"]:
+            excess = health["channel_excess_db"]
             print(f"[*] capture peaks at ~{health['adc_counts']:.0f} of 128 "
-                  f"ADC counts, channel "
-                  f"{health['channel_excess_db']:+.1f} dB above the "
-                  f"surrounding noise floor"
+                  f"ADC counts"
+                  + (f", channel {excess:+.1f} dB above the surrounding "
+                     f"noise floor" if excess is not None else "")
                   + (f", 19 kHz pilot {pilot_db:+.1f} dB"
                      if pilot_db is not None else ""))
             if pilot_db is not None and pilot_db < 6.0:
@@ -104,10 +106,10 @@ def main():
             print("    If the station is offset in the capture, tune to it")
             print("    with --tune <offset_hz>.")
 
-    # 3. lowpass to the FM channel (~200 kHz wide; we keep audio-bw each side)
-    taps = design_lowpass(fs, args.audio_bw, num_taps=CHANNEL_TAPS)
+    # 3. lowpass to the FM channel (cutoff = half the channel width)
+    taps = design_lowpass(fs, args.channel_bw / 2, num_taps=CHANNEL_TAPS)
     iq = fir_apply(iq, taps)
-    print(f"[*] filtered to +/-{args.audio_bw/1e3:g} kHz channel")
+    print(f"[*] filtered to +/-{args.channel_bw/2e3:g} kHz channel")
 
     # 3b. Drop the filter's startup transient. fir_apply is causal, so the
     #     first (len(taps) - 1) samples are convolved against an empty delay
@@ -116,23 +118,21 @@ def main():
     #     click that used to dominate the WAV's peak normalization.
     iq = iq[CHANNEL_TAPS:]
 
-    # 3c. Decimate the channel to an intermediate rate BEFORE demodulating.
-    #     The signal is already bandlimited to the channel by step 3, so the
-    #     capture's full bandwidth is wasted work in the discriminator and the
-    #     downstream resampler (at 2 Msps the old path demodulated 2 M
-    #     samples then resampled 3/125). Bringing it to FM_RATE = 240 kHz
-    #     first means the discriminator and de-emphasis run on ~8x fewer
-    #     samples. 250 kHz divides every common HackRF capture rate (2/4/8/
-    #     10/20 Msps), so capture -> intermediate is pure decimation -- the
-    #     stage with the most samples pays the least. The final 250k -> 48k
-    #     is a small resample (24/125). This mirrors the live path
-    #     (live_fm_listen decimates before demod for the same reason).
-    #     250 kHz comfortably passes the ~200 kHz FM channel.
+    # 3c. Decimate the channel to an intermediate rate BEFORE demodulating,
+    #     so the discriminator and de-emphasis run on far fewer samples (x8
+    #     at 2 Msps). FM_RATE = 250 kHz divides every common HackRF capture
+    #     rate (2/4/8/10/20 Msps), so capture -> intermediate is a whole-
+    #     number decimation, and the final 250k -> 48k is a small 24/125
+    #     resample. 250 kHz comfortably passes the 200 kHz FM channel.
+    #
+    #     decimate(), not iq[::decim]: the 201-tap channel filter is sharp at
+    #     2 Msps but at 20 Msps its transition band is ~300 kHz wide, and
+    #     keeping every 80th sample would fold the neighbouring station into
+    #     the channel (measured: an adjacent station 10 dB stronger leaked
+    #     in at -27 dB; through decimate's own anti-alias filter, -73 dB).
     if fs > FM_RATE and int(fs) % int(FM_RATE) == 0:
         decim = int(fs) // int(FM_RATE)
-        # channel filter above already removed everything past the channel,
-        # so plain decimation here does not alias the audio-band content
-        iq = iq[::decim]
+        iq = decimate(iq, decim)
         demod_rate = FM_RATE
         print(f"[*] decimated {fs/1e6:g} Msps -> {FM_RATE/1e3:g} kHz "
               f"for demod (x{decim})")

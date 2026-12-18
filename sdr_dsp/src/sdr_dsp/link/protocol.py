@@ -1,4 +1,4 @@
-"""Protocol header that rides inside a Phase B frame payload.
+"""Protocol header that rides inside a build_frame payload.
 
 A frame's payload carries a tiny protocol header so each frame announces what it
 is and which sequence number it belongs to:
@@ -10,7 +10,7 @@ is and which sequence number it belongs to:
          stop-and-wait or mod 2*window for sliding window)
   app-data : the message bytes (empty for an ACK)
 
-The Phase B CRC already covers the whole payload, so this header is
+The frame's CRC already covers the whole payload, so this header is
 CRC-protected for free. These helpers just pack/unpack the header; building the
 findable frame (preamble/sync/length/CRC) is still build_frame from framing.py.
 """

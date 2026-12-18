@@ -193,3 +193,23 @@ def test_dedup_filter_removed_after_context():
     with dedup_warnings(("hackrfpy",)):
         pass
     assert list(log.filters) == before
+
+
+# --- collect_dev_data plan ----------------------------------------------
+def test_every_setup_change_is_undone_by_the_same_capture():
+    """A capture that asks for a physical change (antenna off) must ask for
+    it to be undone right after itself; otherwise the next capture in the
+    plan is silently recorded in the changed state."""
+    for n, ds in dev.build_plan().items():
+        for cap in ds["captures"]:
+            if cap.get("prompt"):
+                assert cap.get("restore_prompt"), (
+                    f"data_{n}/{cap['name']} changes the setup but never "
+                    f"restores it")
+
+
+def test_rate_ladder_ratios_are_stated_correctly():
+    from fractions import Fraction
+    for cap in dev.build_plan()[3]["captures"]:
+        want = Fraction(48_000, int(cap["rate"]))
+        assert cap["purpose"].endswith(f"{want.numerator}/{want.denominator}")

@@ -1,4 +1,4 @@
-"""Tests for packet framing (TX Phase B).
+"""Tests for packet framing.
 
 Covers the CRC, the build->find round-trip, frame detection in a noisy/junk
 stream, corruption detection, and the full chain through modulation/demod

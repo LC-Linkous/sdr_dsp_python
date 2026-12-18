@@ -8,7 +8,10 @@ drives WITHOUT ANY CHANGE to `src/sdr_dsp/`. That is the whole modularity
 claim, made concrete: the library is not locked to the HackRF One.
 
 Read docs/ADDING_AN_SDR.md for the full process and the porting-record table,
-and docs/ADDING_AN_SDR.md for the layer model this fits into.
+and docs/sdr_dsp_REFERENCE.md section 3 for the layer model this fits into.
+
+Running this file as-is is safe and needs no hardware: demo() drives a fake
+device through the same protocol checks a real adapter must pass.
 
 The FOUR things a real adapter must get right (all marked `>>> FILL IN`):
   1. open/tune/start the device (vendor library call)

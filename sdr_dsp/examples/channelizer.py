@@ -62,8 +62,9 @@ def main():
         N = args.bank
         decim = (N // 2) if args.oversample else N
         chans, rate, freqs = channelize_bank(iq, fs, N, decim=decim)
-        print(f"[*] polyphase bank: {N} channels, each {rate/1e3:g} kHz wide "
-              f"({'oversampled' if args.oversample else 'critically sampled'})")
+        print(f"[*] polyphase bank: {N} channels, each {fs/N/1e3:g} kHz wide, "
+              f"delivered at {rate/1e3:g} kHz "
+              f"({'oversampled x2' if args.oversample else 'critically sampled'})")
         print(f"\n    {'ch':>3} {'center (kHz)':>14} {'power':>10}")
         print("    " + "-" * 32)
         for i, (f, c) in enumerate(zip(freqs, chans, strict=True)):

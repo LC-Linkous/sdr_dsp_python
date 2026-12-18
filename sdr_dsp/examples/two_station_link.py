@@ -1,5 +1,5 @@
 #! /usr/bin/python3
-"""two_station_link.py -- two SDRs exchanging acked messages (TX Phase D).
+"""two_station_link.py -- two SDRs exchanging acked messages.
 
 The capstone of the software TX arc: station A sends messages to station B over
 a link, B acknowledges each, and A retransmits anything that doesn't get acked.
@@ -13,7 +13,11 @@ Library deps only (numpy). No hardware.
 Usage:
     python examples/two_station_link.py
     python examples/two_station_link.py --window 4 --snr 20
-    python examples/two_station_link.py --replay exchange.json
+    python examples/two_station_link.py --window 4 --save exchange.json
+    python examples/two_station_link.py --window 4 --replay exchange.json
+
+Replay must use the same --window the exchange was recorded with: a receiver
+with a smaller window discards the frames that arrived ahead of order.
 """
 import argparse
 import functools
@@ -80,6 +84,15 @@ def main():
         print(f"[*] replayed {args.replay} ({len(log)} records), zero TX")
         for d in delivered:
             print(f"    B received: {d!r}")
+        seen = {r.get("seq") for r in log.records
+                if r["dir"] == "rx" and r["station"] == "B"
+                and r.get("type") == "DATA" and r.get("crc_ok")}
+        if len(delivered) < len(seen):
+            print(f"[!] only {len(delivered)} of the {len(seen)} messages B "
+                  f"received were delivered. Was the exchange recorded with "
+                  f"a different --window? (this replay used "
+                  f"--window {args.window})", file=sys.stderr)
+            return 1
         return 0
 
     # --- live(ish) sim mode -----------------------------------------------
@@ -110,9 +123,9 @@ def main():
         log.save(args.save)
         print(f"\n[*] saved exchange to {args.save}")
         print(f"    replay it with: python examples/two_station_link.py "
-              f"--replay {args.save}")
-    print("\n[*] this is the software-provable two-SDR exchange; the live "
-          "driver (real radio) is Phase E")
+              f"--window {args.window} --replay {args.save}")
+    print("\n[*] this is the software-provable two-SDR exchange; "
+          "sdr_dsp.link.LiveLink runs the same ARQ over a real radio")
     return 0
 
 if __name__ == "__main__":

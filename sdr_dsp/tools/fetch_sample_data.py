@@ -59,12 +59,16 @@ def sidecars(sample_dir: Path, only: str | None = None) -> list[Path]:
     return metas
 
 
+class FetchError(Exception):
+    """One capture could not be fetched; the run reports it and moves on."""
+
+
 def expected_sha(meta_path: Path) -> str:
     meta = json.loads(meta_path.read_text(encoding="utf-8"))
     sha = meta.get("global", {}).get("sdr_dsp:sha256")
     if not sha:
-        raise SystemExit(f"{meta_path.name}: no sdr_dsp:sha256 in the sidecar; "
-                         "cannot verify a download, refusing to fetch blind")
+        raise FetchError("no sdr_dsp:sha256 in the sidecar; cannot verify a "
+                         "download, refusing to fetch blind")
     return sha.lower()
 
 
@@ -98,7 +102,7 @@ def download(url: str, dest: Path, sha: str, quiet: bool = False) -> None:
                 sys.stderr.write("\n")
         got = sha256_of(tmp)
         if got != sha:
-            raise SystemExit(f"{dest.name}: sha256 mismatch after download\n"
+            raise FetchError(f"sha256 mismatch after download\n"
                              f"  expected {sha}\n  got      {got}\n"
                              "  (wrong release tag, or a changed asset); nothing installed")
         shutil.move(str(tmp), str(dest))
@@ -127,10 +131,17 @@ def main(argv=None) -> int:
     if not base.endswith("/"):
         base += "/"
 
+    # Each capture is handled on its own: one bad sidecar or failed download
+    # is reported and counted, and the rest of the run still goes ahead.
     failures = 0
     for meta in sidecars(args.sample_dir, args.only):
         payload = meta.with_suffix(".iq")
-        sha = expected_sha(meta)
+        try:
+            sha = expected_sha(meta)
+        except (FetchError, ValueError) as exc:
+            print(f"FAILED    {payload.name}: {meta.name}: {exc}")
+            failures += 1
+            continue
         if verify(payload, sha):
             if not args.quiet:
                 print(f"ok        {payload.name}")
@@ -148,6 +159,10 @@ def main(argv=None) -> int:
             download(url, payload, sha, quiet=args.quiet)
         except urllib.error.URLError as exc:
             print(f"FAILED    {payload.name}: {exc.reason} ({url})")
+            failures += 1
+            continue
+        except (FetchError, OSError) as exc:
+            print(f"FAILED    {payload.name}: {exc}")
             failures += 1
             continue
         print(f"fetched   {payload.name}")

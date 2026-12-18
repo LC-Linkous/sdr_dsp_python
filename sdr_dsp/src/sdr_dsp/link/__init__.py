@@ -1,9 +1,9 @@
-"""Link-layer ARQ protocol: reliable acknowledged messaging (TX Phase D).
+"""Link-layer ARQ protocol: reliable acknowledged messaging.
 
 The ARQ engine is a pure event-driven state machine (stop-and-wait at
 window_size=1, sliding window for N>1). Drivers turn its intentions into I/O:
-sim (over a transport), replay (from a recorded log, zero TX), and the live seam
-for real radio (Phase E). run_link() is the convenience entry point.
+sim (over a transport), replay (from a recorded log, zero TX), and LiveLink
+for real radio. run_link() is the convenience entry point.
 """
 
 from .arq import ARQ

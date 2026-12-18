@@ -132,9 +132,11 @@ Two rules explain most of the structure:
 
 **The radio DSP is the library's own code.** Filtering, demodulation,
 modulation, resampling, mixing, and measurement are implemented here. `scipy`
-is a design-time tool, not a runtime crutch: `scipy.signal` only *designs*
-filter coefficients, `numpy.fft` provides the FFT, and scipy doubles as a test
-oracle that the library's own implementations are verified against. If you're
+is a design-time tool, not a runtime crutch: `scipy.signal` *designs* filter
+coefficients, `numpy.fft` provides the FFT, and scipy doubles as a test oracle
+that the library's own implementations are verified against. The one runtime
+exception is FM de-emphasis, whose one-pole IIR runs through
+`scipy.signal.lfilter`. If you're
 reporting a numerical discrepancy, that oracle relationship is usually where to
 look.
 

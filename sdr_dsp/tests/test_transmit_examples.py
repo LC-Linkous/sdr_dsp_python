@@ -1,4 +1,4 @@
-"""Offline tests for examples/transmit_examples.py (TX Phase C).
+"""Offline tests for examples/transmit_examples.py.
 
 The point of these is the round trip demod(modulate(x)) == x driven through the
 TXSink seam, in software, for every scheme the example ships -- the last

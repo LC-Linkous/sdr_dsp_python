@@ -176,3 +176,11 @@ def test_noise_preset_is_marked_as_expecting_nothing():
     noise = collect.BANDS["noise"]
     assert noise["expect_signal"] is False
     assert noise.get("skip_gain_search") is True
+
+
+def test_default_output_is_not_the_curated_sample_data():
+    """sample_data/fm_2Msps.iq is the reference the regression tests pin; a
+    fresh recording under the same name must not land on top of it."""
+    sample = (EXAMPLE.parent.parent / "sample_data").resolve()
+    assert collect.OUT_DIR.resolve() != sample
+    assert sample not in collect.OUT_DIR.resolve().parents

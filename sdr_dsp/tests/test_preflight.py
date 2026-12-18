@@ -183,3 +183,27 @@ def test_simulated_radio_matches_the_gain_model():
     pw = fm_pilot_excess_db(weak, 2e6, nfft=8192)
     ps = fm_pilot_excess_db(strong, 2e6, nfft=8192)
     assert ps > pw + 10, (pw, ps)
+
+
+def test_a_clipped_capture_is_not_quiet(monkeypatch):
+    """Failing the health check by CLIPPING means something strong is on the
+    frequency: the opposite of a quiet reference."""
+    rng = np.random.default_rng(3)
+    n = int(pf.SAMPLE_RATE * 0.2)
+    loud = np.clip(4 * (rng.standard_normal(n) + 1j * rng.standard_normal(n)),
+                   -1, 1).astype(np.complex64)
+    monkeypatch.setattr(pf, "hackrf_probe_capture", lambda *a, **k: loud)
+    quiet, health, _ = pf.verify_quiet(None, 88.9e6)
+    assert health["verdict"] == "clipping"
+    assert not quiet
+
+
+def test_quiet_is_checked_at_the_chosen_station_gain(monkeypatch):
+    seen = {}
+
+    def probe(h, rate, freq, n, **gains):
+        seen.update(gains)
+        return np.zeros(n, dtype=np.complex64)
+    monkeypatch.setattr(pf, "hackrf_probe_capture", probe)
+    pf.verify_quiet(None, 88.9e6, lna=8, vga=14, amp=True)
+    assert seen == {"lna": 8, "vga": 14, "amp": True}

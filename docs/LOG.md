@@ -9,6 +9,68 @@ that have hooks, but have not been implemented yet.
 
 
 
+## 2026-12-16 — Examples and tools reviewed line by line; docs fact-checked
+
+Every example and tool was read and, where it runs without a radio, run. The
+docs were checked against the code. Fixes, most important first:
+
+- **Two tools could overwrite the curated sample data.**
+  `examples/collect_sample_data.py` recorded into `sample_data/` by default,
+  replacing `fm_2Msps.iq` (the reference the real-data tests are pinned to)
+  and its README. It now writes to `./captures/` (`--out-dir`).
+  `tools/promote_to_sample_data.py` replaced existing files, overwrote
+  `manifest.json` with only that run's entries and regenerated the README
+  every time. It now skips existing files unless `--overwrite`, merges the
+  manifest, and rewrites the README only with `--write-readme`.
+- **`tools/make_synthetic_sample.py`**: pre-emphasis had a DC gain of 0.22,
+  so the pilot sat at ~30% of peak deviation, not the stated ~9%. Now unity
+  gain at DC (pilot ~8.3%), with tests that measure the stated parameters.
+- **`tools/preflight_collection.py`**: any failed health check counted as a
+  verified quiet frequency, including a clipped one (`--simulate` "verified"
+  a capture at 128/128). Quiet now means no_carrier, under_driven or a DC
+  spike, checked at the chosen station's gain.
+- **`tools/collect_dev_data.py`**: in data_5 the "reconnect the antenna"
+  prompt came after `min_gain`, so that capture was recorded with the
+  antenna still off. The prompt now follows `antenna_disconnected`.
+- **`examples/fm_receiver.py`**: decimated with `iq[::decim]` after a fixed
+  201-tap filter, which let an adjacent station alias in at high capture
+  rates (-27 dB at 20 Msps); now `decimate()` (-73 dB). `--audio-bw` (a half
+  width, described as post-demod) is now `--channel-bw`, the full channel
+  width, as everywhere else in the library. Same rename in `am_receiver.py`.
+- **`examples/am_receiver.py`**: the stuck-DC health check fired on every AM
+  station, because the tuned carrier is DC; switched off there.
+- **`tools/diagnose_rate.py`** still used `capture_array` (the path that
+  corrupts phase on Windows) and a short decimation filter; now the
+  file-path probe and `decimate()`. `tools/import_reference_capture.py`
+  also uses `decimate()` now (the shipped file is unchanged).
+- **`tools/fetch_sample_data.py`** carries on past a sidecar without a hash or
+  a mismatched download, reports it and exits 1 (was the TODO item).
+- **`examples/two_station_link.py`**: replaying a window-4 log with the
+  default `--window 1` delivered 1 of 4 messages and exited 0. The save hint
+  now includes `--window`, and replay warns and exits 1 on a mismatch.
+- Smaller: `fsk_decoder` dropped the last N-level symbol; `channel_sweep`
+  sliced FSK per-sample, making it look worse than OOK; `cfo_demo`'s
+  "measurement didn't touch the signal" check compared a copy made after the
+  measurement; `live_pipeline_fm` slept inside the tap, so the profile blamed
+  the meter; `dsb_sc_demo` reported a noise bin as a tone; `ook_decoder`
+  computed unused edges and now trims idle; full-scale is 128 counts (not
+  127) in every readout; `live_fm_listen` default station restored to
+  98.5 MHz; HackRF TX sink comment now shows hackrfpy's real file-based
+  transmit call; roadmap "Phase A-E" labels removed from examples, library
+  docstrings and tests.
+- `fm_band_explorer.py --simulate`, `sdr_adapter_template.py` and a
+  two_station_link save/replay check now run in `tests/test_examples_run.py`.
+
+Docs: the reference's scipy claim now names the one runtime use
+(`lfilter` for de-emphasis); its Pipeline example uses the `Streaming*`
+stages instead of the stateless lambdas `live_pipeline_fm` warns against;
+§15/§16 subsections are numbered to match; the layer diagram matches the
+imports; pcap conversion is marked as a design note; `sample_data/hackrf_one/`
+is described. `EXAMPLES.md`, `MODULATIONS.md` (only FM is validated on real
+data; `dsss_despread` returns one value per code period), the RTL-SDR snippet
+in `ADDING_AN_SDR.md` (pyrtlsdr has no `read_bytes_stream`), the READMEs'
+quickstart path, and `CONTRIBUTING.md` were corrected.
+
 ## 2026-12-13 — Pre-release cleanup: review fixes, simpler release, docs pruned
 
 An earlier pass had written a changelog and a regression-test file describing
@@ -413,7 +475,9 @@ and right from a demodulated FM stereo multiplex. Suite: 734 → 744 passed.
   separation on distinct L/R tones; mono reconstructs L==R at input amplitude;
   L-only stays >15 dB out of R; stereo sum == mono, so mono-compatible) and on
   the **real 103.7 MHz capture** (genuine L-R content recovered, side/mono
-  ~0.4 pre-de-emphasis -- a mono station would be ~0).
+  ~0.4 pre-de-emphasis -- a mono station would be ~0). *(Corrected later:
+  with the 38 kHz reference phase used here the ratio on that capture is
+  0.20; it became 0.45 with the phase fix of 2026-12-13.)*
 - **`write_wav` extended to stereo**: accepts (N,2) with ONE shared
   normalization so the L/R balance isn't collapsed; mono path byte-identical
   (regression-tested). `fm_receiver.py --stereo` decodes and writes a 2-channel
@@ -459,7 +523,9 @@ Small, self-contained DSP/example patch (0011). Suite: 725 → 729 passed.
   ~sps/2 moving average fixes it (4-FSK demo 33/40 → 40/40). Default 0 keeps
   the per-sample output byte-identical. `examples/fsk_decoder.py`'s 4-FSK
   branch now calls the library instead of hand-smoothing (the inline TODO
-  from patch 0010 is closed); 2-FSK 40/40, 4-FSK 39/39 preserved.
+  from patch 0010 is closed); 2-FSK 40/40, 4-FSK 39/39 preserved. *(The demo
+  sends 40 4-FSK symbols; the example's symbol count lost the last one. Fixed
+  2026-12-16: 40/40.)*
 - **`examples/fm_receiver.py` decimates the channel to 250 kHz before the
   discriminator**, mirroring the live path. 250 kHz divides every common
   HackRF rate (2/4/8/10/20 Msps) so capture→intermediate is pure decimation
@@ -508,7 +574,8 @@ Suite: 654 → 725 passed.
   the same board/antenna/station minutes apart: pipe +7.2 dB channel / +1.4 dB
   pilot vs file +17.5 / +19.4 vs reference +20.6 / +26.5. All probes moved to a
   file-path helper (`sources/probe.py`); the corpus recordings always used the
-  file path. Reported upstream.
+  file path. Reported upstream. *(`tools/diagnose_rate.py` was missed and
+  still used `capture_array` until 2026-12-16.)*
 
 **New capability:**
 - `capture_health` (fixed), `fm_pilot_excess_db`, `search_gain`, `peak_counts`,
@@ -520,7 +587,9 @@ Suite: 654 → 725 passed.
   data with before/after validation and full provenance in the sidecar;
   refuses anything without a pilot.
 - `tools/make_synthetic_sample.py` — fully-specified synthetic FM fixture
-  (`fm_synthetic_2Msps.iq`).
+  (`fm_synthetic_2Msps.iq`). *(Its pre-emphasis had a DC gain of 0.22, which
+  put the pilot at ~30% of peak deviation instead of the stated ~9%. Fixed
+  2026-12-16.)*
 - `deemphasis` vectorized (bit-identical); 15 kHz audio lowpass added to the FM
   receivers so the 19 kHz pilot no longer leaks into the WAV (−36 → −85 dB).
 

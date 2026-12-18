@@ -54,7 +54,8 @@ def main():
         iq += 0.05 * (np.random.randn(n) + 1j * np.random.randn(n))
         print(f"[*] synthetic signal placed {args.offset/1e3:g} kHz off center")
 
-    # MEASURE -- this does not change the data
+    # MEASURE -- this does not change the data (kept to prove it below)
+    before = iq.copy()
     if args.fm:
         cfo = estimate_fm_cfo(iq, fs)
         if cfo is None:
@@ -69,7 +70,6 @@ def main():
         print(f"[*] measured carrier offset: {cfo/1e3:+.2f} kHz")
 
     if not args.correct:
-        before = iq.copy()
         # prove the measurement didn't touch the signal
         assert np.array_equal(iq, before)
         print("[*] measure-only (the signal is unchanged). Pass --correct to "

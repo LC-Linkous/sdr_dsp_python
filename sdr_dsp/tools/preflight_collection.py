@@ -182,13 +182,22 @@ def score_station(h, freq_hz):
             "pilot_db": pilot}
 
 
-def verify_quiet(h, freq_hz):
-    """A quiet frequency must FAIL the health check at moderate gain."""
+def verify_quiet(h, freq_hz, lna=24, vga=30, amp=False):
+    """A quiet frequency must show NO SIGNAL at the gain the corpus will use.
+
+    Pass the chosen station's gain: the negative controls are recorded at
+    it, so that is the gain at which the spot has to be empty. "No signal"
+    means the health check failed for a reason that says nothing is there
+    (no_carrier, under_driven, or a DC spike dominating an empty
+    spectrum). A CLIPPED capture also fails the health check, but it is the
+    opposite of quiet -- something strong is there -- so it is rejected.
+    """
     iq = hackrf_probe_capture(h, SAMPLE_RATE, freq_hz, int(SAMPLE_RATE * 0.2),
-                              lna=24, vga=30, amp=False)
+                              lna=lna, vga=vga, amp=amp)
     health = capture_health(iq, SAMPLE_RATE, channel_bw_hz=CHANNEL_BW)
     pilot = fm_pilot_excess_db(iq, SAMPLE_RATE)
-    quiet = (not health["ok"]) and (pilot is None or pilot < PILOT_OK_DB)
+    empty = health["verdict"] in ("no_carrier", "under_driven", "stuck_dc")
+    quiet = empty and (pilot is None or pilot < PILOT_OK_DB)
     return quiet, health, pilot
 
 
@@ -288,12 +297,16 @@ def run_preflight(h, band, candidates=3, out=sys.stdout):
           "negative-control")
         p("   captures (data_5) will need a frequency chosen by hand.")
     else:
-        ok_q, qh, qp = verify_quiet(h, quiet_hz)
+        # check it at the gain the corpus will be recorded at
+        g = (dict(lna=good[0]["lna"], vga=good[0]["vga"], amp=good[0]["amp"])
+             if good else {})
+        ok_q, qh, qp = verify_quiet(h, quiet_hz, **g)
         report["quiet_hz"] = quiet_hz
         report["quiet_verified"] = ok_q
         pil = "n/a" if qp is None else f"{qp:+.1f} dB"
         p(f"   candidate {quiet_hz / 1e6:.2f} MHz: "
-          f"{qh['adc_counts']:.1f}/128 counts, pilot {pil} -> "
+          f"{qh['adc_counts']:.1f}/128 counts ({qh['verdict']}), "
+          f"pilot {pil} -> "
           f"{'verified quiet' if ok_q else 'NOT quiet, rejected'}")
         if not ok_q:
             report["quiet_hz"] = None

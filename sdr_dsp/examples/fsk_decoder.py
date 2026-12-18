@@ -93,10 +93,13 @@ def main():
         # samples straddle bands and misclassify.
         persample = fsk_demod_nlevel(iq, fs, n_levels=args.levels,
                                      smooth_samples=smooth_win)
-        nsym = int(len(persample) / spb)
-        syms = np.array([int(persample[int((i + 0.5) * spb)])
-                         for i in range(nsym)
-                         if int((i + 0.5) * spb) < len(persample)])
+        # the discriminator returns one sample fewer than its input, so
+        # count symbols from the input length; otherwise the last symbol
+        # is lost to a one-sample shortfall
+        nsym = int(round(len(iq) / spb))
+        syms = np.array([int(persample[min(int((i + 0.5) * spb),
+                                           len(persample) - 1)])
+                         for i in range(nsym)])
 
     if spb > 0:
         print(f"[*] symbol rate ~ {rate/1e3:.2f} ksym/s ({spb:.0f} samples/sym)")
@@ -105,7 +108,8 @@ def main():
 
     if truth is not None:
         n = min(len(syms), len(truth))
-        # align (recovery may offset by a symbol) and report agreement
+        # symbol-by-symbol agreement from the first symbol on (the demo
+        # signal starts on a symbol boundary, so no alignment search)
         errs = sum(int(a) != int(b) for a, b in zip(syms[:n], truth[:n], strict=True))
         print(f"[*] vs known truth: {n-errs}/{n} symbols match")
     return 0

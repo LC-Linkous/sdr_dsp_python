@@ -1,4 +1,4 @@
-"""Tests for the simulated channel (TX Phase C).
+"""Tests for the simulated channel.
 
 Verifies each impairment is accurate in its stated units (SNR in dB, CFO in Hz,
 delay in samples), that the channel is a no-op by default, and that a framed
