@@ -9,6 +9,41 @@ that have hooks, but have not been implemented yet.
 
 
 
+## 2026-12-17 — `tools/hackrf_diagnostics.py`: one session that measures the board
+
+A receive-only script that measures a HackRF One end to end and writes
+`report.json`, `report.md`, short SigMF-tagged ci8 snippets and a zip to send
+back. Checks: environment (tools, firmware, serial, hackrf_info's warnings),
+band and station (reuses preflight), gain ladder, rate ladder (2-20 Msps),
+capture paths, frequency accuracy, quiet-frequency noise/DC/I-Q/spurs, and
+start/end repeatability.
+
+Design points, each measured before it was kept:
+
+- **Lost samples come from the board's own counter.** `hackrf_transfer -B`
+  reports overruns (the board's buffer filled before the host read it).
+  hackrfpy 1.2 neither passes `-B` nor returns stderr from its stream paths,
+  so the raw rows run hackrf_transfer directly (resolved through hackrfpy).
+  Blind detection was tried and rejected: on the shipped 103.7 MHz capture a
+  discriminator-spike count read 191 events on clean audio, and a pilot-phase
+  step detector missed gaps that are whole pilot cycles. The pilot phase rms
+  is kept only as a hint for paths with no counter (0.13 rad clean, 0.38 with
+  20-sample gaps, 2.6 with 1000-sample gaps).
+- **Station captures are tuned off-centre** (+/-300 kHz, on the side whose
+  mirror the sweep shows empty), so the DC spike stays out of the channel and
+  swapped I/Q shows up as the station on the wrong side.
+- **LO and sample-clock errors are measured separately** (carrier offset,
+  19 kHz pilot frequency); one crystal drives both, so agreement is the check.
+  The simulator's 7 ppm comes back as 7.00 / 7.00.
+- `preflight_collection.run_preflight` now records its chosen station as
+  `report["best"]`, so callers use its choice instead of re-ranking.
+
+Tests drive it three ways: unit tests of the measures (including on the real
+capture), whole sessions on the simulated radio, and whole sessions against
+fake `hackrf_info` / `hackrf_transfer` binaries through the real hackrfpy, so
+the `-B` parsing, the overrun verdicts, a swapped pipe and tools without `-B`
+are all exercised without a board.
+
 ## 2026-12-16 — Examples and tools reviewed line by line; docs fact-checked
 
 Every example and tool was read and, where it runs without a radio, run. The

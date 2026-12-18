@@ -31,14 +31,19 @@ the bench.
       minimum) fixes the dropped-byte I/Q swap in `PersistentReceiver.blocks()`
       and the stub test passes against it; a live capture has not been tried.
 - [ ] Windows: `capture_array` / `open_receiver` corrupt the stream at
-      8 Msps (LOG 2026-09-20). Seen with hackrfpy 1.1.0; recheck with 1.2.0.
-      The suspicion is throughput, not framing: watch `hackrf_transfer`'s
-      dropped-sample count on stderr and compare against the file path. Until
-      it is settled, measurement probes use `sources/probe.py` (file-backed).
-      Also listen for glitches in `examples/live_fm_listen.py`.
-- [ ] Recapture a native 2 Msps reference and import it with
-      `tools/import_reference_capture.py`. The shipped sample is decimated
-      from 8 Msps, which is fine but adds a processing step to its provenance.
+      8 Msps (LOG 2026-09-20). Seen with hackrfpy 1.1.0; recheck with 1.2.0
+      by running `tools/hackrf_diagnostics.py` on the Windows machine: its
+      capture-path check puts hackrf_transfer's own overrun count (`-B`) for
+      a raw pipe next to hackrfpy's pipe paths on the same station. Overruns
+      on the raw pipe = pipe throughput; a clean raw pipe but a bad
+      hackrfpy row = hackrfpy. Until it is settled, measurement probes use
+      `sources/probe.py` (file-backed). Also listen for glitches in
+      `examples/live_fm_listen.py`.
+- [ ] Recapture a native 2 Msps reference. `tools/hackrf_diagnostics.py`
+      saves one (`iq/station_reference_2Msps.iq`, 2 s, with its sha256 and
+      settings); promote it once its report is clean. The shipped sample is
+      decimated from 8 Msps, which is fine but adds a processing step to its
+      provenance.
 - [ ] Find a verified quiet frequency at the test location and re-run
       `tools/collect_dev_data.py --only 5 --quiet <freq>`. 87.7 MHz and
       91.5 MHz both turned out to be occupied.

@@ -321,6 +321,7 @@ def run_preflight(h, band, candidates=3, out=sys.stdout):
           "everywhere.")
         return False, report
     best = good[0]
+    report["best"] = best
     p(f"   PASS: build the corpus from {best['freq'] / 1e6:.2f} MHz "
       f"(pilot {best['pilot_db']:+.1f} dB,")
     p(f"   gain lna={best['lna']} vga={best['vga']} "
