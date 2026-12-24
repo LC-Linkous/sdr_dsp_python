@@ -10,9 +10,9 @@ body:
         adapter, or a modulation that has only ever been verified against
         synthetic signals (everything except FM receive -- see
         `docs/MODULATIONS.md`). **A report that something works is as useful
-        as one that something doesn't:** the hardware items in `docs/TODO.md`
-        are gated on exactly these runs, and the maintainer has one HackRF One
-        at one location.
+        as one that something doesn't:** hardware validation is gated on
+        exactly these runs, and the maintainer has one HackRF One at one
+        location.
 
         If a HackRF is involved, please run the preflight first and paste its
         verdict below -- it checks that the board is healthy and the antenna
