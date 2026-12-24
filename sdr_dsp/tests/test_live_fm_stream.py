@@ -184,3 +184,24 @@ def test_handles_short_and_empty_blocks():
     iq = _fm_iq(seconds=0.5)
     out = [chain.process(iq[i:i + 7_001]) for i in range(0, len(iq), 7_001)]
     assert sum(o.size for o in out) > 0, "ragged block sizes produced nothing"
+
+
+@pytest.mark.parametrize("sizes", [[7_001], [2_000, 2_523, 2_999, 2_004],
+                                   [1, 2, 3, 7]])
+def test_ragged_blocks_lose_nothing(sizes):
+    """Blocks need not divide by the decimation. On Windows hackrfpy delivers
+    the live stream in ~2,500-sample pipe pieces (15,858 of them in 20 s on
+    the 2026-12-23 bench run); FMStream used to DROP the remainder of each
+    one. It now carries it, so ragged chunking gives the single-pass audio
+    (the test above only checked that something came out)."""
+    iq = _fm_iq(seconds=0.6)
+    ref = lfl.FMStream().process(iq)
+    chain, parts, k, i = lfl.FMStream(), [], 0, 0
+    while k < len(iq):
+        n = sizes[i % len(sizes)]
+        parts.append(chain.process(iq[k:k + n]))
+        k, i = k + n, i + 1
+    got = np.concatenate([p for p in parts if p.size])
+    assert len(ref) - len(got) < 50, "samples were dropped at block edges"
+    m = min(len(ref), len(got))
+    assert np.abs(ref[:m] - got[:m]).max() < 1e-5

@@ -186,6 +186,48 @@ def test_search_stays_on_the_hardware_grid():
     assert r["lna"] in DEFAULT_LNA_STEPS and r["vga"] in DEFAULT_VGA_STEPS
 
 
+class StarvedADCRadio(RadioModel):
+    """A RadioModel scaled like the real bench (HackRF One, 2026-12-23): at
+    VGA 0 even a usable station leaves the ADC at a few counts, the
+    receiver's own noise sits well under one count, and every sample is
+    rounded to int8. Below ~10-20 counts the rounding, not the front end,
+    sets the SNR -- which RadioModel (no rounding, a 2-count floor at VGA 0)
+    could not show."""
+
+    def __init__(self, antenna_counts, seed=2):
+        super().__init__(antenna_counts, rx_noise_counts=0.15, seed=seed)
+
+    def probe(self, lna, vga, amp):
+        g_fe = 10 ** ((lna + (14 if amp else 0)) / 20)
+        g_vga = 10 ** (vga / 20)
+        iq = (self.ant * g_fe * g_vga * self._clean
+              + self.noise * g_vga * self._noise) / 128.0
+        lim = 127 / 128
+        iq = np.clip(iq.real, -1.0, lim) + 1j * np.clip(iq.imag, -1.0, lim)
+        return (np.round(iq.real * 128) / 128
+                + 1j * np.round(iq.imag * 128) / 128).astype(np.complex64)
+
+
+def test_front_end_is_scored_with_the_adc_driven():
+    """The bench failure: scoring every front end at VGA 0 starved the ADC
+    (2-3 counts), so a station worth +20 dB scored +1.6 dB and was called
+    too_weak. Each front end is now scored with the ADC driven."""
+    radio = StarvedADCRadio(0.0002)
+    assert _quality(radio.probe(40, 0, True)) < 6        # starved: reads as noise
+    r = search_gain(radio.probe, quality=_quality)
+    assert r["status"] == "ok", r
+    assert (r["lna"], r["amp"]) == (40, True), r
+    assert r["quality_db"] > 15, r
+    assert 45 <= r["counts"] <= 110, r
+
+
+def test_starved_scores_no_longer_tie_to_the_least_gain():
+    """With every score near noise the tie used to go to the LEAST gain
+    (99.7 MHz on the bench got LNA 8 with a 2 dB pilot; LNA 24 gave 20 dB)."""
+    r = search_gain(StarvedADCRadio(0.00005).probe, quality=_quality)
+    assert r["lna"] == 40 and r["amp"] is True, r
+
+
 def test_peak_counts_is_per_component():
     x = np.array([0.5 + 0.5j] * 8, dtype=np.complex64)
     assert peak_counts(x) == pytest.approx(64.0)   # not 0.707 * 128

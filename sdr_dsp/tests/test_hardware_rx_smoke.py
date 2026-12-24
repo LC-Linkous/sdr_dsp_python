@@ -6,11 +6,17 @@ the receive path actually work today" into one command:
 
     uv run pytest -m hardware tests/test_hardware_rx_smoke.py -v
 
-Pick the station with SDR_DSP_TEST_FM_HZ (defaults to the 103.7 MHz capture
-the shipped sample came from); set SDR_DSP_TEST_LNA / _VGA / _AMP=1 to
-override the gains (default 32 / 28 / off, the hackrfpy 1.1.0 collection
-defaults). A failing pilot test with healthy counts means the frequency is
-wrong for your location, not that the chain is broken.
+Pick the station with SDR_DSP_TEST_FM_HZ (defaults to 103.7 MHz, the station
+the shipped sample came from, which is not receivable everywhere); set
+SDR_DSP_TEST_LNA / _VGA / _AMP=1 to override the gains (default 32 / 28 /
+off, hackrfpy's RECOMMENDED_* collection gains). For example, in PowerShell:
+
+    $env:SDR_DSP_TEST_FM_HZ = "95.1e6"
+
+A failing pilot test with healthy counts means the frequency is wrong for
+your location, not that the chain is broken. The tests that need a station
+(5 and 6) skip in that case instead of failing on noise, so the pilot test
+is the one failure you see.
 
 What is asserted, in order of what each proves:
 
@@ -18,8 +24,10 @@ What is asserted, in order of what each proves:
 2. The reference IQSource adapter (examples/hackrf_capture.py) opens,
    streams, closes, and the samples are complex64 in [-1, 1).
 3. capture_health passes at the chosen gains: the ADC is driven (not a 3-bit
-   capture) and the channel stands out of the noise -- the two failure modes
-   that produced dead sample data in September.
+   capture), not clipping, and something stands out of the noise -- the
+   failure modes that produced dead sample data in September. It does not
+   prove a station: on the 2026-12-23 bench run it passed on an empty
+   103.7 MHz (the DC spike sits in the centre channel). Test 4 decides that.
 4. fm_pilot_excess_db > 6 dB: the 19 kHz pilot is there, so this is a real
    FM broadcast and not amplified noise. Amplified noise can hump a channel;
    it cannot manufacture a pilot.
@@ -99,6 +107,20 @@ def file_iq(radio):
                                 lna=LNA, vga=VGA, amp=AMP)
 
 
+@pytest.fixture(scope="module")
+def station(file_iq):
+    """Skip a station-dependent test when no station is received: measuring
+    audio tilt or comparing pilots on noise would fail (or pass) on noise,
+    which says nothing about the chain. test_station_has_a_stereo_pilot
+    reports the missing station itself."""
+    db = fm_pilot_excess_db(file_iq, RATE)
+    if db is None or db <= 6.0:
+        pytest.skip(f"no station at {FREQ/1e6:.1f} MHz (pilot "
+                    f"{'n/a' if db is None else f'{db:+.1f} dB'}); set "
+                    "SDR_DSP_TEST_FM_HZ to a local station")
+    return db
+
+
 def test_board_detected(radio):
     det = radio.detect()
     assert det["ready"] and det["boards"], det
@@ -124,7 +146,7 @@ def test_station_has_a_stereo_pilot(file_iq):
                       "broadcast here. Set SDR_DSP_TEST_FM_HZ to a local station.")
 
 
-def test_streaming_chain_recovers_broadcast_audio(live_iq):
+def test_streaming_chain_recovers_broadcast_audio(live_iq, station):
     dec = 8                                 # 2 Msps -> 250 kHz
     taps = design_lowpass(RATE, CHANNEL_BW / 2, num_taps=201)
     fir, decim, demod = StreamingFIR(taps), StreamingDecimator(dec), \
@@ -140,7 +162,7 @@ def test_streaming_chain_recovers_broadcast_audio(live_iq):
     assert low - mid > 4.0, f"no low-frequency tilt (low-mid = {low-mid:.1f} dB)"
 
 
-def test_pipe_path_matches_file_path(live_iq, file_iq):
+def test_pipe_path_matches_file_path(live_iq, file_iq, station):
     """The 2026-09-20 A/B, automated. Both captures are of the same station
     seconds apart at identical settings; their pilot excess should agree."""
     pipe_db = fm_pilot_excess_db(live_iq, RATE)
@@ -148,4 +170,4 @@ def test_pipe_path_matches_file_path(live_iq, file_iq):
     assert abs(pipe_db - file_db) < 6.0, (
         f"pipe path pilot {pipe_db:+.1f} dB vs file path {file_db:+.1f} dB. "
         "A large gap means the stdout-pipe path is corrupting samples "
-        "(see sources/probe.py and docs/TODO.md).")
+        "(see sources/probe.py; on Windows, check hackrfpy is >= 1.3.1).")

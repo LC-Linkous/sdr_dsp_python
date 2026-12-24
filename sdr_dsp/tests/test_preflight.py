@@ -207,3 +207,31 @@ def test_quiet_is_checked_at_the_chosen_station_gain(monkeypatch):
     monkeypatch.setattr(pf, "hackrf_probe_capture", probe)
     pf.verify_quiet(None, 88.9e6, lna=8, vga=14, amp=True)
     assert seen == {"lna": 8, "vga": 14, "amp": True}
+
+
+def test_sweep_rows_past_the_band_are_ignored(monkeypatch):
+    """hackrf_sweep returns whole tuning steps, past the top of the band. A
+    real run scored a 119.8 MHz airband carrier as an FM candidate and
+    offered a VOR channel (113.1 MHz) as the quiet reference."""
+    radio = pf.SimulatedRadio({98.5e6: 20.0, 119.8e6: 60.0})
+    real = radio.sweep_collect
+    monkeypatch.setattr(radio, "sweep_collect",
+                        lambda lo, hi, **k: real(lo, 128e6, **k))
+    ok, rep = pf.run_preflight(radio, (88e6, 108e6), out=io.StringIO())
+    assert all(88e6 <= s["freq"] < 108e6 for s in rep["stations"])
+    assert rep["quiet_hz"] is None or rep["quiet_hz"] < 108e6
+
+
+def test_a_rejected_quiet_candidate_is_followed_by_another(monkeypatch):
+    radio = pf.SimulatedRadio({98.5e6: 20.0})
+    tried = []
+
+    def verify(h, f, **g):
+        tried.append(f)
+        return len(tried) > 1, {"adc_counts": 3.0, "verdict": "no_carrier"}, None
+    monkeypatch.setattr(pf, "verify_quiet", verify)
+    ok, rep = pf.run_preflight(radio, (88e6, 108e6), out=io.StringIO())
+    assert len(tried) == 2
+    assert rep["quiet_hz"] == tried[1] and rep["quiet_verified"]
+    # the second try keeps clear of the first
+    assert abs(tried[1] - tried[0]) >= pf.MIN_STATION_SPACING_HZ

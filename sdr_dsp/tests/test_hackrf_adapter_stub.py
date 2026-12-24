@@ -160,3 +160,18 @@ def test_adapter_drives_a_streaming_pipeline(stub_tools_dir, HackRFCapture):
         out = Pipeline(_Bounded()).add(StreamingFIR(taps), "lp").run()
     raw = np.concatenate(seen)
     np.testing.assert_allclose(np.concatenate(out), fir_apply(raw, taps), atol=1e-5)
+
+
+@needs_fixed_hackrfpy
+def test_adapter_blocks_have_the_requested_size(stub_tools_dir, HackRFCapture):
+    """hackrfpy yields raw pipe pieces (~2,500 samples on Windows); the
+    adapter re-blocks to block_size, with no sample lost or reordered."""
+    got = []
+    with HackRFCapture(8e6, 100e6, tools_dir=stub_tools_dir,
+                       block_size=10_000) as src:
+        for blk in src.blocks():
+            got.append(blk)
+            if len(got) == 8:
+                break
+    assert [len(b) for b in got] == [10_000] * 8
+    _check_ramp(np.concatenate(got))

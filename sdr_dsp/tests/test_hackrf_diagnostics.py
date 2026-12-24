@@ -267,7 +267,12 @@ def test_fake_tools_overruns_on_the_pipe_fail_the_path_check(tmp_path, fake_tool
                         "gain_ladder,rate_ladder,frequency,quiet,repeatability")
     paths = _check(rep, "capture_paths")
     bad = {r["path"] for r in paths["data"]["rows"] if r.get("problems")}
-    assert bad == {"array", "receiver"}       # both pipe paths, not the file
+    # capture_array's count covers exactly what it returned: a failure.
+    # open_receiver's also covers the read()-to-close() gap (seen on the
+    # Windows run: one overrun at 8 and 10 Msps, clean samples), so with
+    # samples that match the file capture it is a warning, not a failure.
+    assert bad == {"array"}
+    assert any("after the last read()" in n for n in paths["notes"])
     assert rc == 1
 
 
