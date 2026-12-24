@@ -287,7 +287,9 @@ def collect_band(h, name, args):
         sweep_path = OUT_DIR / f"{name}_sweep.csv"
         print(f"   sweep {lo/1e6:g}-{hi/1e6:g} MHz ...")
         try:
-            rows = h.sweep_collect(lo, hi, num_sweeps=args.sweep_count)
+            # one bin per FM channel (hackrf_sweep defaults to 1 MHz bins)
+            rows = h.sweep_collect(lo, hi, num_sweeps=args.sweep_count,
+                                   bin_width=100e3, lna=32, vga=28)
             with open(sweep_path, "w", newline="\n") as f:
                 f.write("date,time,hz_low,hz_high,bin_width,num_samples,db...\n")
                 for r in rows:

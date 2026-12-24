@@ -172,7 +172,11 @@ class Radio:
     def sweep(self, f_min, f_max):
         if self.simulate:
             return simulate_sweep(f_min, f_max)
-        rows = self._h.sweep_collect(f_min, f_max, num_sweeps=1)
+        # one bin per FM channel, at collection gains: hackrf_sweep's 1 MHz
+        # default bins put a peak up to 500 kHz from the station, and the
+        # click-to-tune lands on the peak (see preflight_collection.SWEEP_*)
+        rows = self._h.sweep_collect(f_min, f_max, num_sweeps=1,
+                                     bin_width=100e3, lna=32, vga=28)
         return assemble_sweep(rows)
 
     def snapshot(self, freq, rate, n, lna, vga):
@@ -190,10 +194,10 @@ class Radio:
             z = z + (rng.standard_normal(n) + 1j * rng.standard_normal(n)) * 1.5
             return ((np.round(z.real) + 1j * np.round(z.imag))
                     / 128.0).astype(np.complex64)
-        # File-path capture, NOT capture_array: at 8 Msps the stdout-pipe
-        # path has been observed to corrupt phase on Windows while power
-        # stats stay healthy (see sources/probe.py). The snapshot feeds
-        # capture_health and the spectrum, so it has to be the trusted path.
+        # File-path capture, NOT capture_array: the snapshot feeds
+        # capture_health and the spectrum, so it uses the trusted path (see
+        # sources/probe.py; the pipe path swapped I/Q on Windows before
+        # hackrfpy 1.3.0).
         return hackrf_probe_capture(self._h, rate, freq, n, lna=lna, vga=vga,
                                     amp=False)
 
