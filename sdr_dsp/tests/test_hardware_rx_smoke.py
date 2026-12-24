@@ -29,8 +29,8 @@ What is asserted, in order of what each proves:
 6. The pipe path and the file path agree: pilot excess from blocks() over
    the pipe is within 6 dB of a file-path probe at the same settings. This
    is the A/B from the 2026-09-20 log, automated. A large gap here is the
-   Windows pipe corruption; an I/Q swap would show as a mirrored channel and
-   a vanished pilot.
+   Windows pipe corruption (newline translation, repaired by hackrfpy since
+   1.3.0); its I/Q swap shows as a mirrored channel and a vanished pilot.
 """
 
 import os

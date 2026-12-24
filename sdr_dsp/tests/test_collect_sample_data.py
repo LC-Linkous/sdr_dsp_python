@@ -54,8 +54,8 @@ class FakeRadio:
 
     def capture(self, freq, sample_rate, *, num_samples=None, out=None,
                 lna=16, vga=20, amp=False, sigmf=False, **k):
-        """The file-path contract the probes now require (the pipe-based
-        capture_array path was convicted of dropping samples on Windows;
+        """The file-path contract the probes require (the pipe-based
+        capture_array path swapped I/Q on Windows before hackrfpy 1.3.0;
         see sdr_dsp.sources.probe). Writes ci8 like hackrf_transfer."""
         import numpy as np
         iq = self.capture_array(freq, sample_rate, int(num_samples),
