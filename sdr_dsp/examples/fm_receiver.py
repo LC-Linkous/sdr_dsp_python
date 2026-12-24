@@ -9,7 +9,8 @@ File-based: no hardware needed. Point it at a hackrfpy FM capture (ci8 SigMF).
 
 Usage:
     python examples/fm_receiver.py sample_data/fm_2Msps.iq --out station.wav
-    python examples/fm_receiver.py capture.iq --tune -250e3   # tune off-center
+    python examples/fm_receiver.py capture.iq --tune=-250e3   # off-center; keep the "=":
+                                                              # argparse reads "-250e3" as a flag
     python examples/fm_receiver.py capture.iq --no-check      # skip health check
 
 A note on levels: everything before the WAV write is unitless, so the output

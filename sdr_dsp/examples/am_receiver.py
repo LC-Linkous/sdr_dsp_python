@@ -14,7 +14,7 @@ Library deps only (numpy). No hardware -- runs on a saved capture.
 
 Usage:
     python examples/am_receiver.py capture.iq --out am_audio.wav
-    python examples/am_receiver.py capture.iq --tune -50e3 --channel-bw 16e3
+    python examples/am_receiver.py capture.iq --tune=-50e3 --channel-bw 16e3
 """
 import argparse
 import sys

@@ -80,9 +80,29 @@ class HackRFCapture:
         return False
 
     def blocks(self) -> Iterator[np.ndarray]:
+        """Yield blocks of exactly ``block_size`` samples (a shorter last
+        one if the stream ends).
+
+        hackrfpy's own ``blocks()`` yields whatever each pipe read returned.
+        On Windows that is ~2,500 samples (measured 2026-12-23: 15,858
+        pieces in 20 s at 2 Msps), and a per-block DSP chain then spends
+        most of its time on call overhead: the live FM chain ran at 64 % of
+        real time on those pieces against ~1 % on 0.125 s blocks. Re-blocking
+        here gives every consumer the block size it asked for.
+        """
         if self._rx is None:
             raise RuntimeError("use `with HackRFCapture(...) as src:`")
-        yield from self._rx.blocks()
+        parts, have = [], 0
+        for piece in self._rx.blocks():
+            parts.append(piece)
+            have += len(piece)
+            while have >= self.block_size:
+                joined = np.concatenate(parts) if len(parts) > 1 else parts[0]
+                yield joined[:self.block_size]
+                rest = joined[self.block_size:]
+                parts, have = ([rest] if rest.size else []), rest.size
+        if have:
+            yield np.concatenate(parts)
 
     def read(self, n_samples: int) -> np.ndarray:
         if self._rx is None:

@@ -63,7 +63,8 @@ CHANNEL_BW = 200_000      # full width of the FM channel we keep
 CHANNEL_TAPS = 201
 AUDIO_RATE = 48_000
 FM_DEVIATION = 75_000
-BLOCK_SAMPLES = 250_000   # 0.125 s per block; must divide by DECIMATION
+BLOCK_SAMPLES = 250_000   # 0.125 s per block (any size works; FMStream
+                          # carries what does not divide by DECIMATION)
 
 # Warm-up for the de-emphasis IIR, which has no state argument. It forgets
 # exponentially, so priming it with the tail of the previous block and
@@ -115,6 +116,7 @@ class FMStream:
                                          num_taps=101)
 
         # carried state
+        self._rem = np.zeros(0, dtype=np.complex64)   # < dec leftover samples
         self._iq_tail = np.zeros(len(self.taps) - 1, dtype=np.complex64)
         self._demod_tail = np.zeros(1, dtype=np.complex64)
         self._rs_buf = np.zeros(self.rs_hist, dtype=np.float64)
@@ -133,8 +135,15 @@ class FMStream:
     def process(self, block):
         """One block of complex64 IQ -> one block of real audio."""
         block = np.asarray(block, dtype=np.complex64)
-        if block.size % self.dec:
-            block = block[:block.size - (block.size % self.dec)]
+        # Carry the samples that do not fill a whole decimation step into
+        # the next call instead of dropping them: blocks need not be a
+        # multiple of the decimation (hackrfpy's raw pipe pieces are not),
+        # and every dropped sample is a phase step in the FM signal.
+        if self._rem.size:
+            block = np.concatenate([self._rem, block])
+        cut = block.size - (block.size % self.dec)
+        self._rem = block[cut:].copy()
+        block = block[:cut]
         if block.size == 0:
             return np.zeros(0)
 
@@ -146,8 +155,9 @@ class FMStream:
                              self.taps)[m:]
         self._iq_tail = self._roll_tail(self._iq_tail, block)
 
-        # 2. decimate. Block length is a multiple of `dec`, so the sampling
-        #    phase stays aligned from one block to the next.
+        # 2. decimate. The block is trimmed to a multiple of `dec` above
+        #    (the rest carried), so the sampling phase stays aligned from
+        #    one block to the next.
         narrow = filtered[::self.dec]
         if narrow.size == 0:
             return np.zeros(0)
