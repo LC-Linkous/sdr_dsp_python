@@ -19,8 +19,10 @@ Interpretation:
     the preflight.
 
 Captures go through a temporary file (tools/_hackrf.py), not capture_array:
-the stdout-pipe path has been seen to corrupt phase at 8 Msps on Windows,
-which would fake exactly the high-rate failure this tool looks for.
+before hackrfpy 1.3.0 the stdout-pipe path swapped I/Q on Windows, which
+would fake exactly the failure this tool looks for. (That was the cause of
+the 2026-09 "high-rate" failure, not the sample rate; this tool is kept for
+the record and can be retired.)
 
 SAFETY: receive-only; short captures at fixed gain.
 """

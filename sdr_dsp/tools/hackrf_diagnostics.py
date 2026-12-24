@@ -16,16 +16,13 @@ What it measures, each as a check with PASS / WARN / FAIL and the numbers:
   band          a sweep of the FM band; picks the station and a quiet spot
                 (or uses --station / --quiet)
   gain_ladder   ADC level, clipping and pilot quality across LNA, VGA and amp
-  rate_ladder   2/4/8/10/20 Msps through hackrf_transfer with -B: the board's
-                own overrun count (samples lost before they reached the host),
-                exact sample count, and signal quality after decimation
-  capture_paths the same station through every way of getting samples:
-                hackrf_transfer to a file and to a pipe (both with -B), and
-                hackrfpy's capture(), capture_array() and open_receiver().
-                This is the experiment that settles the Windows 8 Msps
-                corruption (docs/TODO.md): overruns on the raw pipe point at
-                pipe throughput; a clean raw pipe but damage through
-                hackrfpy point at hackrfpy
+  rate_ladder   2/4/8/10/20 Msps to a file: the board's own overrun count
+                (samples lost before they reached the host), exact sample
+                count, and signal quality after decimation
+  capture_paths the same station through hackrfpy's three receive paths,
+                capture() to a file, capture_array() and open_receiver()
+                (both pipes), each with its overrun count and, on Windows,
+                whether hackrfpy had to repair the pipe's newline damage
   frequency     carrier offset (LO error) and 19 kHz pilot frequency (sample
                 clock error), both in ppm. One crystal drives both on a
                 HackRF One, so the two should agree; the station's own
@@ -56,10 +53,13 @@ they are measured; the 20 Msps rate test needs ~120 MB free there, briefly.
 That temp folder is on the same disk as --out on purpose: at high rates the
 file path is only as fast as the disk, and the rate ladder measures that too.
 
-Needs hackrfpy + hackrf-tools (not for --simulate). The overrun counts need
-hackrf-tools with `hackrf_transfer -B` (2023 releases and later, with
-matching firmware); older tools still run, and the report says the counts are
-unavailable.
+Needs hackrfpy >= 1.3.0 and hackrf-tools (not for --simulate). Every
+capture goes through hackrfpy's public API with buffer_stats=True, which has
+the board count overruns (hackrf_transfer -B, hackrf-tools 2022.09.1 and
+later); with older tools hackrfpy reports the count as unknown and so does
+this. This script measures what the samples SAY (levels, frequency, I/Q
+balance, pilot quality); hackrfpy's own tools/hackrfpy_diagnostics.py and
+throughput_sweep.py are the place for transport questions in depth.
 """
 
 from __future__ import annotations
@@ -68,15 +68,14 @@ import argparse
 import contextlib
 import datetime as _dt
 import hashlib
+import inspect
 import io as _io
 import json
 import os
 import platform
 import re
 import shutil
-import subprocess
 import sys
-import threading
 import time
 import warnings
 import zipfile
@@ -110,74 +109,6 @@ PILOT_HZ = 19_000.0
 PILOT_OK_DB = 6.0            # pilot excess that means "a station is here"
 RATES = (2e6, 4e6, 8e6, 10e6, 20e6)
 DEFAULT_GAIN = {"lna": 32, "vga": 28, "amp": False}   # hackrfpy RECOMMENDED_*
-
-
-# ===========================================================================
-# hackrf_transfer's own statistics
-# ===========================================================================
-# Per-second line (newer tools print MB, older MiB), with the -B buffer
-# fields appended when -B is given:
-#   "16.0 MB / 1.000 sec = 16.0 MB/second, average power -21.3 dBfs,
-#    14336 bytes free in buffer, 0 overruns, longest 0 bytes"
-# (the numbers are printf-padded, e.g. "=  3.9 MiB", hence the \s+)
-_SEC_RE = re.compile(
-    r"([\d.]+)\s+(MiB|MB)\s+/\s+([\d.]+)\s+sec\s+=\s+([\d.]+)\s+"
-    r"(?:MiB|MB)/second,\s+average power\s+(-?inf|-?[\d.]+)\s+dBfs"
-    r"(?:,\s+(-?\d+) bytes (?:free|filled) in buffer,\s+(\d+) "
-    r"(?:overruns|underruns),\s+longest\s+(\d+) bytes)?")
-# End-of-run summary, printed with -B:
-_TOTAL_RE = re.compile(
-    r"Transfer statistics:\s*(\d+) bytes transferred by M0\s*"
-    r"(\d+) bytes transferred by M4\s*(\d+) (?:overruns|underruns), "
-    r"longest (\d+) bytes")
-_DROP_RE = re.compile(r"dropped frames: \[(\d+)\]")
-_TIME_RE = re.compile(r"Total time: ([\d.]+) s")
-_BAD_OPT_RE = re.compile(r"invalid option|unrecognized option|illegal option",
-                         re.IGNORECASE)
-
-
-def parse_transfer_stats(text):
-    """Pull hackrf_transfer's own counters out of its stderr.
-
-    Returns a dict. ``overruns`` is the number of times the board's buffer
-    filled because the host was not reading fast enough -- each one is
-    samples lost before they reached the host -- or None when the tools did
-    not report it (no -B, or tools that predate it).
-    """
-    if isinstance(text, bytes):
-        text = text.decode(errors="replace")
-    text = text or ""
-    seconds = []
-    for m in _SEC_RE.finditer(text):
-        row = {"mb": float(m.group(1)), "unit": m.group(2),
-               "secs": float(m.group(3)), "mb_per_s": float(m.group(4)),
-               "power_dbfs": float(m.group(5))}
-        if m.group(6) is not None:
-            row.update(buffer_bytes=int(m.group(6)),
-                       shortfalls=int(m.group(7)),
-                       longest_bytes=int(m.group(8)))
-        seconds.append(row)
-    totals = None
-    m = _TOTAL_RE.search(text)
-    if m:
-        totals = {"m0_bytes": int(m.group(1)), "m4_bytes": int(m.group(2)),
-                  "overruns": int(m.group(3)),
-                  "longest_bytes": int(m.group(4))}
-    if totals is not None:
-        overruns = totals["overruns"]
-    else:
-        per = [r["shortfalls"] for r in seconds if "shortfalls" in r]
-        overruns = max(per) if per else None    # the counter is cumulative
-    drops = [int(x) for x in _DROP_RE.findall(text)]
-    t = _TIME_RE.search(text)
-    return {
-        "overruns": overruns,
-        "totals": totals,
-        "seconds": seconds,
-        "dropped_frames": sum(drops) if drops else 0,
-        "stalled": "Couldn't transfer any bytes" in text,
-        "total_time_s": float(t.group(1)) if t else None,
-    }
 
 
 # ===========================================================================
@@ -244,8 +175,9 @@ def pilot_track(x, rate, pilot_hz=PILOT_HZ):
     steps of 2*pi*19 kHz*gap/fs (mod 2*pi). Measured on the shipped 103.7 MHz
     capture: 0.13 rad clean; 0.19 with ten 7-sample gaps, 0.38 with 20-sample
     gaps, 2.6 with 1000-sample gaps. A gap that happens to be a whole number
-    of pilot cycles leaves no step, so this can miss drops; the hackrf_transfer
-    overrun count cannot, which is why the raw paths report it.
+    of pilot cycles leaves no step, so this can miss drops; the board's overrun
+    count (hackrfpy buffer_stats=True) cannot, which is why every path
+    reports it.
     """
     f = instantaneous_frequency(x, sample_rate=rate)
     f = f - np.mean(f)
@@ -265,6 +197,52 @@ def pilot_track(x, rate, pilot_hz=PILOT_HZ):
     fit = np.polyfit(tt, ph, 1)
     resid = ph - np.polyval(fit, tt)
     return float(fit[0] / (2 * np.pi)), float(np.sqrt(np.mean(resid ** 2)))
+
+
+def compare_to_reference(iq, ref_iq, sample_rate, nfft=1024):
+    """Does this capture look like the reference one, or like its mirror?
+
+    Needs no station: every board has fixed features -- its DC offset (LO
+    leakage) and its spurs -- that sit in the same place in every capture at
+    the same tuning. A stream whose I and Q are swapped has them mirrored
+    (f -> -f) and its DC offset swapped (I + jQ -> Q + jI). Measured on the
+    first real run (2026-12-23, no station received): repaired pipe captures
+    correlated 0.84-0.94 with the file capture's spectrum and 0.10-0.17 with
+    its mirror, with the same DC offset to 0.02 counts.
+    """
+    _, p = psd(np.asarray(iq) - np.mean(iq), sample_rate, nfft=nfft)
+    _, r = psd(np.asarray(ref_iq) - np.mean(ref_iq), sample_rate, nfft=nfft)
+    flip = (-np.arange(p.size)) % p.size          # bin for f  <-  bin for -f
+    direct = float(np.corrcoef(r, p)[0, 1])
+    mirrored = float(np.corrcoef(r, p[flip])[0, 1])
+    # how lopsided the reference is: a spectrum that looks the same mirrored
+    # (pure noise, no spurs) cannot tell the two apart
+    symmetry = float(np.corrcoef(r, r[flip])[0, 1])
+    dc, dc_ref = complex(np.mean(iq)), complex(np.mean(ref_iq))
+    d_same = abs(dc - dc_ref)
+    d_swap = abs(complex(dc.imag, dc.real) - dc_ref)
+    # the DC offset is the sharpest single feature when the board has one
+    # (> 0.5 counts): a stream that swaps back and forth averages it away,
+    # even when its spectrum still leans the right way (seen on a recreated
+    # unrepaired Windows stream: spectrum corr 0.58, DC gone)
+    dc_known = abs(dc_ref) * 128 > 0.5
+    dc_ok = d_same <= max(0.3 / 128, 0.3 * abs(dc_ref))
+    if direct > mirrored + 0.2 and direct > 0.5:
+        verdict = "same" if (dc_ok or not dc_known) else "different"
+    elif mirrored > direct + 0.2 and mirrored > 0.5:
+        verdict = "mirrored"
+    elif dc_known and not dc_ok:
+        verdict = "different"         # e.g. I/Q swapping back and forth
+    elif symmetry > 0.7 or max(direct, mirrored) < 0.5:
+        verdict = "uninformative"     # nothing distinctive to compare by
+    else:
+        verdict = "different"
+    return {"spectrum_corr": round(direct, 3),
+            "mirror_corr": round(mirrored, 3),
+            "reference_symmetry": round(symmetry, 3),
+            "dc_counts": [round(dc.real * 128, 2), round(dc.imag * 128, 2)],
+            "dc_matches": bool(dc_ok), "dc_swapped": bool(d_swap < d_same),
+            "verdict": verdict}
 
 
 def analyze_station(iq, sample_rate, offset_hz, station_hz):
@@ -335,152 +313,84 @@ def noise_report(iq, sample_rate, nfft=4096, n_spurs=8):
 # ===========================================================================
 # capturing
 # ===========================================================================
-def _snap_baseband(sample_rate):
-    from hackrfpy import constants as C
-    target = sample_rate * C.BASEBAND_AUTO_FRACTION
-    return min(C.BASEBAND_FILTER_BW_HZ, key=lambda o: abs(o - target))
+MIN_HACKRFPY = (1, 3, 0)
 
 
 class Radio:
-    """The two ways this script gets samples from a board, both measured.
+    """Gets samples through hackrfpy's public API, exactly as library users do.
 
-    ``raw_*`` runs hackrf_transfer directly with -B, so its own overrun
-    counters come back. hackrfpy 1.2 does not pass -B or return those
-    counters (see the report's notes), which is why this does not go through
-    hackrfpy for the raw rows. ``hrf_*`` goes through hackrfpy's public API
-    exactly as library users do.
+    With hackrfpy >= 1.3 every call passes buffer_stats=True, so the board's
+    overrun count comes back on each path (None = unknown, never 0), and the
+    pipe paths report whether hackrfpy repaired Windows newline translation.
+    The simulated radio has neither; its rows say so.
     """
 
-    def __init__(self, h, workdir, serial=None, log=print):
+    def __init__(self, h, workdir, log=print):
         self.h = h
         self.tmp = Path(workdir)
         self.tmp.mkdir(parents=True, exist_ok=True)
-        self.serial = serial
         self.log = log
-        self.has_raw = hasattr(h, "resolve") and hasattr(h, "validate_rx")
-        self.stats_supported = None          # learnt on the first -B run
+        try:
+            params = inspect.signature(h.capture).parameters
+        except (TypeError, ValueError):
+            params = {}
+        self.has_stats = "buffer_stats" in params
+        self._counts = []                     # overruns seen, for the summary
 
-    # ---- raw hackrf_transfer --------------------------------------------
-    def _argv(self, target, freq, rate, n, lna, vga, amp, stats):
-        f, r, ln, vg = self.h.validate_rx(freq, rate, lna, vga)
-        argv = [self.h.resolve("transfer")]
-        if self.serial:
-            argv += ["-d", str(self.serial)]
-        argv += ["-r", target, "-f", str(int(f)), "-s", str(int(r)),
-                 "-l", str(ln), "-g", str(vg), "-a", "1" if amp else "0",
-                 "-b", str(int(_snap_baseband(r))), "-n", str(int(n))]
-        if stats:
-            argv.append("-B")
-        return argv, {"freq": f, "rate": r, "lna": ln, "vga": vg,
-                      "amp": bool(amp)}
+    @property
+    def stats_supported(self):
+        """True once a count came back, False if every one was unknown,
+        None if this radio cannot report counts at all."""
+        if not self.has_stats:
+            return None
+        if not self._counts:
+            return None
+        return any(c is not None for c in self._counts)
 
-    def _run_raw(self, target, freq, rate, n, gains, reader=None):
-        use_b = self.stats_supported is not False
-        stats = {}
-        for attempt in range(3):
-            argv, used = self._argv(target, freq, rate, n, gains["lna"],
-                                    gains["vga"], gains["amp"], use_b)
-            t0 = time.perf_counter()
-            proc = subprocess.Popen(argv, stdout=subprocess.PIPE,
-                                    stderr=subprocess.PIPE)
-            err_parts = []
-            drain = threading.Thread(
-                target=lambda sink=err_parts, p=proc: sink.append(p.stderr.read()),
-                daemon=True)
-            drain.start()
-            try:
-                payload = reader(proc.stdout) if reader else proc.stdout.read()
-                proc.wait(timeout=n / rate + 20)
-            except (KeyboardInterrupt, subprocess.TimeoutExpired):
-                proc.terminate()
-                with contextlib.suppress(subprocess.TimeoutExpired):
-                    proc.wait(timeout=3)
-                if proc.poll() is None:
-                    proc.kill()
-                raise
-            drain.join(timeout=5)
-            wall = time.perf_counter() - t0
-            err = b"".join(err_parts).decode(errors="replace")
-            text = err + (payload.decode(errors="replace")
-                          if isinstance(payload, bytes) and target != "-" else "")
-            if proc.returncode != 0 and use_b and _BAD_OPT_RE.search(text):
-                self.stats_supported = False
-                use_b = False
-                self.log("   (this hackrf_transfer has no -B; overrun counts "
-                         "unavailable)")
-                continue
-            if proc.returncode != 0 and "busy" in text.lower() and attempt < 2:
-                time.sleep(1.0 + attempt)
-                continue
-            if use_b and self.stats_supported is None:
-                self.stats_supported = True
-            stats = parse_transfer_stats(text)
-            stats["returncode"] = proc.returncode
-            stats["wall_s"] = round(wall, 3)
-            stats["stderr_tail"] = text.strip().splitlines()[-6:]
-            return payload, stats, used
-        raise RuntimeError("hackrf_transfer kept failing: "
-                           + " | ".join(stats.get("stderr_tail", [])))
+    def _kw(self):
+        return {"buffer_stats": True} if self.has_stats else {}
 
-    def raw_file(self, freq, rate, n, gains, name="cap"):
-        path = self.tmp / f"{name}.iq"
-        _, stats, used = self._run_raw(str(path), freq, rate, n, gains,
-                                       reader=lambda s: s.read())
-        return path, stats, used
+    def _stats(self, source, wall):
+        st = getattr(source, "last_transfer_stats", None) if source is self.h \
+            else getattr(source, "transfer_stats", None)
+        st = dict(st) if st else None
+        if st is not None:
+            st["wall_s"] = round(wall, 3)
+            self._counts.append(st.get("overruns"))
+        return st
 
-    def raw_pipe(self, freq, rate, n, gains):
-        def read_all(stream):
-            parts, need = [], 2 * int(n)
-            have = 0
-            while have < need:
-                chunk = stream.read1(1 << 18) if hasattr(stream, "read1") \
-                    else stream.read(1 << 18)
-                if not chunk:
-                    break
-                parts.append(chunk)
-                have += len(chunk)
-            parts.append(stream.read())       # whatever is left, then EOF
-            return b"".join(parts)
-        data, stats, used = self._run_raw("-", freq, rate, n, gains,
-                                          reader=read_all)
-        return _decode(data[: 2 * int(n)]), stats, used, len(data) // 2
-
-    # ---- hackrfpy's public API ------------------------------------------
-    def hrf_capture(self, freq, rate, n, gains, name="hrf"):
+    def file_capture(self, freq, rate, n, gains, name):
+        """capture() to a temp file; returns (path, stats, settings used)."""
         path = self.tmp / f"{name}.iq"
         t0 = time.perf_counter()
-        res = self.h.capture(freq, rate, num_samples=int(n), out=str(path),
-                             sigmf=False, lna=gains["lna"], vga=gains["vga"],
-                             amp=gains["amp"])
-        wall = time.perf_counter() - t0
-        stats = None
-        if isinstance(res, tuple) and len(res) == 3:   # (stdout, stderr, rc)
-            stats = parse_transfer_stats(res[1])
-            stats["wall_s"] = round(wall, 3)
-        return path, stats, wall
+        self.h.capture(freq, rate, num_samples=int(n), out=str(path),
+                       sigmf=False, lna=gains["lna"], vga=gains["vga"],
+                       amp=gains["amp"], **self._kw())
+        stats = self._stats(self.h, time.perf_counter() - t0)
+        return path, stats, {"freq": freq, "rate": rate, **gains}
 
-    def hrf_array(self, freq, rate, n, gains):
+    def array(self, freq, rate, n, gains):
+        """capture_array(): (iq, stats, newline repair report)."""
         t0 = time.perf_counter()
         iq = self.h.capture_array(freq, rate, int(n), lna=gains["lna"],
-                                  vga=gains["vga"], amp=gains["amp"])
-        return np.asarray(iq), time.perf_counter() - t0
+                                  vga=gains["vga"], amp=gains["amp"],
+                                  **self._kw())
+        stats = self._stats(self.h, time.perf_counter() - t0)
+        return np.asarray(iq), stats, getattr(self.h, "last_newline_repair", None)
 
-    def hrf_receiver(self, freq, rate, n, gains):
+    def receiver(self, freq, rate, n, gains):
+        """open_receiver().read(): (iq, stats, newline repair report), or
+        (None, None, None) when the radio has no open_receiver."""
         if not hasattr(self.h, "open_receiver"):
-            return None, None
+            return None, None, None
         t0 = time.perf_counter()
         with self.h.open_receiver(freq, rate, lna=gains["lna"],
-                                  vga=gains["vga"], amp=gains["amp"]) as rx:
+                                  vga=gains["vga"], amp=gains["amp"],
+                                  **self._kw()) as rx:
             iq = rx.read(int(n))
-        return np.asarray(iq), time.perf_counter() - t0
-
-    # ---- one entry point the checks use ---------------------------------
-    def file_capture(self, freq, rate, n, gains, name):
-        """A file capture with stats when the tools allow it."""
-        if self.has_raw:
-            return self.raw_file(freq, rate, n, gains, name)
-        path, stats, _ = self.hrf_capture(freq, rate, n, gains, name)
-        return path, stats, {"freq": freq, "rate": rate, **gains}
+        # transfer_stats is filled in when the receiver closes
+        stats = self._stats(rx, time.perf_counter() - t0)
+        return np.asarray(iq), stats, getattr(rx, "newline_repair", None)
 
 
 def _decode(raw):
@@ -643,12 +553,6 @@ def check_environment(h, args, out_dir):
     return c, env
 
 
-def _sweep(h, lo, hi):
-    import preflight_collection as pf
-    rows = h.sweep_collect(lo, hi, num_sweeps=4)
-    return pf.spectrum_from_sweep(rows)
-
-
 def check_band(h, args, radio):
     """Pick the station, the quiet spot and the gain, and record the sweep."""
     import preflight_collection as pf
@@ -657,10 +561,13 @@ def check_band(h, args, radio):
     freqs, power = (np.array([]), np.array([]))
     if hasattr(h, "sweep_collect"):
         with contextlib.suppress(Exception):
-            freqs, power = _sweep(h, lo - 2e6, hi)
+            freqs, power = pf.sweep_band(h, lo - 2e6, hi)
     c["data"]["sweep_points"] = int(freqs.size)
 
     station, quiet, gains, scored = args.station, args.quiet, None, None
+    named = station is not None
+    pilot_db = None
+    rep = {}
     if station is None or quiet is None:
         buf = _io.StringIO()
         ok, rep = pf.run_preflight(h, (lo, hi), candidates=args.candidates,
@@ -670,14 +577,22 @@ def check_band(h, args, radio):
         if station is None and best:
             station = best["freq"]
             gains = {k: best[k] for k in ("lna", "vga", "amp")}
+            pilot_db = best.get("pilot_db")
         if quiet is None:
             quiet = rep.get("quiet_hz")
-    if station is not None and gains is None:
-        scored = pf.score_station(h, station)
-        if scored and (scored.get("pilot_db") or 0) >= PILOT_OK_DB:
-            gains = {k: scored[k] for k in ("lna", "vga", "amp")}
+    if station is not None and pilot_db is None:
+        # a station the user named is scored exactly where they put it
+        scored = pf.score_station(h, station, refine=not named)
+        if scored:
+            pilot_db = scored.get("pilot_db")
+            if (pilot_db or 0) >= PILOT_OK_DB:
+                gains = {k: scored[k] for k in ("lna", "vga", "amp")}
     if args.lna is not None:
         gains = {"lna": args.lna, "vga": args.vga, "amp": args.amp}
+    station_ok = pilot_db is not None and pilot_db >= PILOT_OK_DB
+    c["data"]["station_pilot_db"] = (None if pilot_db is None
+                                     else round(float(pilot_db), 2))
+    c["data"]["station_ok"] = station_ok
 
     if station is None:
         c["status"] = "FAIL"
@@ -686,9 +601,33 @@ def check_band(h, args, radio):
         return c, None, quiet, None, (freqs, power)
     if gains is None:
         gains = dict(DEFAULT_GAIN)
-        c["status"] = "WARN"
-        c["notes"].append("the gain search found no clean pilot at "
-                          f"{station / 1e6:.2f} MHz; using lna 32 / vga 28")
+    if not station_ok:
+        c["status"] = "FAIL"
+        c["notes"].append(
+            f"{station / 1e6:.2f} MHz is not being received (pilot "
+            f"{'n/a' if pilot_db is None else f'{pilot_db:+.1f} dB'}): "
+            "checks that need a station (frequency accuracy, drift, I/Q "
+            "orientation, pilot comparisons) are skipped; transport, level "
+            "and noise checks still run")
+        if named:
+            # name what IS receivable, so the rerun has a station
+            if not rep:
+                buf = _io.StringIO()
+                _, rep = pf.run_preflight(h, (lo, hi),
+                                          candidates=args.candidates, out=buf)
+                c["data"]["preflight_log"] = buf.getvalue().splitlines()
+            alts = sorted((x for x in rep.get("stations", [])
+                           if (x.get("pilot_db") or 0) >= PILOT_OK_DB),
+                          key=lambda x: -x["pilot_db"])
+            c["data"]["receivable"] = [{"freq_hz": x["freq"],
+                                        "pilot_db": round(x["pilot_db"], 1)}
+                                       for x in alts]
+            if alts:
+                c["notes"].append(
+                    "received here instead: " + ", ".join(
+                        f"{x['freq'] / 1e6:.1f} MHz (pilot "
+                        f"{x['pilot_db']:+.0f} dB)" for x in alts)
+                    + f"; rerun with --station {alts[0]['freq']:.4g}")
     offset = choose_offset(freqs, power, station)
     c["data"].update(station_hz=station, quiet_hz=quiet, gains=gains,
                      offset_hz=offset)
@@ -696,7 +635,8 @@ def check_band(h, args, radio):
         c["status"] = _worse(c["status"], "WARN")
         c["notes"].append("no verified quiet frequency: the quiet check is "
                           "skipped (pass --quiet to force one)")
-    c["summary"] = (f"station {station / 1e6:.2f} MHz at lna {gains['lna']} / "
+    c["summary"] = (("" if station_ok else "NOT RECEIVED: ")
+                    + f"station {station / 1e6:.2f} MHz at lna {gains['lna']} / "
                     f"vga {gains['vga']} / amp {'on' if gains['amp'] else 'off'}"
                     f"; quiet {'%.2f MHz' % (quiet / 1e6) if quiet else 'none'}")
     return c, station, quiet, gains, (freqs, power)
@@ -779,7 +719,8 @@ def _mean_power(stats):
     return round(float(np.mean([s["power_dbfs"] for s in stats["seconds"]])), 2)
 
 
-def check_rate_ladder(radio, saver, station, offset, gains, rates, secs):
+def check_rate_ladder(radio, saver, station, offset, gains, rates, secs,
+                      station_ok=True):
     c = _check("rate_ladder", "Sample rates: lost samples and quality")
     rows = []
     for rate in rates:
@@ -800,11 +741,15 @@ def check_rate_ladder(radio, saver, station, offset, gains, rates, secs):
                "overruns": stats.get("overruns") if stats else None,
                "dropped_frames": stats.get("dropped_frames") if stats else None,
                "stalled": stats.get("stalled") if stats else None,
-               "mb_per_s": [s["mb_per_s"] for s in (stats or {}).get("seconds", [])],
+               # the tool's last line can cover a fraction of a second and
+               # read 5x high; only whole-second lines are rates
+               "mb_per_s": [s["mb_per_s"] for s in (stats or {}).get("seconds", [])
+                            if s["secs"] >= 0.5],
                "wall_s": stats.get("wall_s") if stats else None,
                "pilot_db": a["pilot_db"],
                "pilot_phase_rms_rad": a["pilot_phase_rms_rad"],
-               "orientation": a["orientation"]["verdict"],
+               "orientation": (a["orientation"]["verdict"] if station_ok
+                               else "n/a"),
                "adc_counts": a["adc_counts"]}
         bad = []
         if row["short_by"] > 0:
@@ -831,48 +776,40 @@ def check_rate_ladder(radio, saver, station, offset, gains, rates, secs):
     c["data"]["seconds_per_rate"] = secs
     c["data"]["rows"] = rows
     clean = [r["rate"] for r in rows if "error" not in r and not r["problems"]]
-    if radio.stats_supported is False or not radio.has_raw:
+    if not radio.stats_supported:
         c["status"] = _worse(c["status"], "WARN")
-        c["notes"].append("no overrun counts (hackrf_transfer -B unavailable): "
-                          "lost samples can only be inferred from the pilot phase")
+        c["notes"].append("no overrun counts (hackrfpy < 1.3, or hackrf-tools "
+                          "without -B): lost samples can only be inferred "
+                          "from the pilot phase")
     c["summary"] = ("clean at " + (", ".join(f"{r / 1e6:g}" for r in clean)
                                    or "no rate") + " Msps")
     return c
 
 
-def check_capture_paths(radio, saver, station, offset, gains, rates, secs):
+def check_capture_paths(radio, saver, station, offset, gains, rates, secs,
+                        station_ok=True):
     c = _check("capture_paths", "Every way of getting samples, compared")
     lo = station - offset
     rows = []
     for rate in rates:
         n = int(rate * secs)
-        ways = []
-        if radio.has_raw:
-            ways += [("raw_file", "hackrf_transfer -> file (-B)"),
-                     ("raw_pipe", "hackrf_transfer -> pipe (-B)")]
-        ways += [("hrf_capture", "hackrfpy capture() -> file"),
-                 ("hrf_array", "hackrfpy capture_array() (pipe)"),
-                 ("hrf_receiver", "hackrfpy open_receiver().read() (pipe)")]
+        ref_iq = None
+        ways = [("file", "capture() -> file"),
+                ("array", "capture_array() (pipe)"),
+                ("receiver", "open_receiver().read() (pipe)")]
         for key, label in ways:
             row = {"rate": rate, "path": key, "label": label, "requested": n}
             try:
-                stats, wall = None, None
-                if key == "raw_file":
-                    p, stats, used = radio.raw_file(lo, rate, n, gains,
-                                                    f"path_{key}")
+                repair = None
+                if key == "file":
+                    p, stats, _ = radio.file_capture(lo, rate, n, gains,
+                                                     f"path_{key}")
                     iq = _decode(p.read_bytes())
                     p.unlink(missing_ok=True)
-                elif key == "raw_pipe":
-                    iq, stats, used, _got = radio.raw_pipe(lo, rate, n, gains)
-                elif key == "hrf_capture":
-                    p, stats, wall = radio.hrf_capture(lo, rate, n, gains,
-                                                       f"path_{key}")
-                    iq = _decode(p.read_bytes())
-                    p.unlink(missing_ok=True)
-                elif key == "hrf_array":
-                    iq, wall = radio.hrf_array(lo, rate, n, gains)
+                elif key == "array":
+                    iq, stats, repair = radio.array(lo, rate, n, gains)
                 else:
-                    iq, wall = radio.hrf_receiver(lo, rate, n, gains)
+                    iq, stats, repair = radio.receiver(lo, rate, n, gains)
                     if iq is None:
                         row["skipped"] = "this radio has no open_receiver"
                         rows.append(row)
@@ -883,9 +820,14 @@ def check_capture_paths(radio, saver, station, offset, gains, rates, secs):
                 continue
             skip = int(0.1 * rate)
             a = analyze_station(iq[skip:], rate, offset, station)
+            if key == "file":
+                ref_iq = iq[skip:]
+            elif ref_iq is not None:
+                row["vs_file"] = compare_to_reference(iq[skip:], ref_iq, rate)
             row.update(received=int(iq.size), short_by=n - int(iq.size),
                        overruns=stats.get("overruns") if stats else None,
-                       wall_s=(stats or {}).get("wall_s", wall and round(wall, 3)),
+                       wall_s=(stats or {}).get("wall_s"),
+                       newline_repair=repair,
                        pilot_db=a["pilot_db"],
                        pilot_phase_rms_rad=a["pilot_phase_rms_rad"],
                        orientation=a["orientation"], rms_dbfs=a["rms_dbfs"])
@@ -898,21 +840,29 @@ def check_capture_paths(radio, saver, station, offset, gains, rates, secs):
                     c["files"].append(f)
     c["data"]["rows"] = rows
     c["data"]["seconds"] = secs
-    # verdict: each path against the raw file (or hackrfpy's file capture)
+    # verdict: each path against the file capture
     problems = []
     for rate in rates:
         rs = [r for r in rows if r["rate"] == rate and "orientation" in r]
-        ref = next((r for r in rs if r["path"] in ("raw_file", "hrf_capture")),
-                   None)
+        ref = next((r for r in rs if r["path"] == "file"), None)
         for r in rs:
             why = []
             if r["short_by"] > 0:
                 why.append(f"{r['short_by']} samples short")
             if r.get("overruns"):
                 why.append(f"{r['overruns']} overruns")
-            if r["orientation"]["verdict"] == "mirrored":
+            vs = r.get("vs_file") or {}
+            if vs.get("verdict") == "mirrored":
+                why.append(f"mirror image of the file capture (spectrum "
+                           f"corr {vs['spectrum_corr']} vs mirrored "
+                           f"{vs['mirror_corr']})")
+            elif vs.get("verdict") == "different":
+                why.append(f"does not match the file capture (spectrum corr "
+                           f"{vs['spectrum_corr']}, mirrored "
+                           f"{vs['mirror_corr']})")
+            if station_ok and r["orientation"]["verdict"] == "mirrored":
                 why.append("I/Q mirrored")
-            if ref is not None and r is not ref:
+            if station_ok and ref is not None and r is not ref:
                 base, mine = ref["pilot_phase_rms_rad"], r["pilot_phase_rms_rad"]
                 if base is not None and mine is not None and mine > 2 * base + 0.05:
                     why.append(f"pilot phase wanders {mine} rad vs {base} on "
@@ -921,6 +871,13 @@ def check_capture_paths(radio, saver, station, offset, gains, rates, secs):
                         and r["pilot_db"] < ref["pilot_db"] - 6):
                     why.append(f"pilot {r['pilot_db']} dB vs "
                                f"{ref['pilot_db']} dB on the file path")
+            fix = r.get("newline_repair") or {}
+            if fix.get("translated"):
+                c["notes"].append(
+                    f"{r['label']} @ {rate / 1e6:g} Msps: hackrfpy undid "
+                    f"Windows newline translation ({fix.get('bytes_removed')} "
+                    f"bytes removed); expected on Windows, harmless once "
+                    f"repaired")
             if why:
                 r["problems"] = why
                 problems.append(f"{r['label']} @ {rate / 1e6:g} Msps: "
@@ -935,8 +892,12 @@ def check_capture_paths(radio, saver, station, offset, gains, rates, secs):
     return c
 
 
-def check_frequency(radio, saver, station, offset, gains):
+def check_frequency(radio, saver, station, offset, gains, station_ok=True):
     c = _check("frequency", "Frequency accuracy (LO and sample clock)")
+    if not station_ok:
+        c["status"] = "SKIP"
+        c["summary"] = "no station received: nothing to measure against"
+        return c, {}
     path, stats, used = _station_capture(radio, station, offset, BASE_RATE,
                                          2.2, gains, "freq_ref")
     iq, _ = _read_window(path, BASE_RATE, 2.0)
@@ -1021,7 +982,7 @@ def check_repeatability(radio, station, offset, gains, n_reps, label):
     return rows
 
 
-def summarize_repeatability(first, last, station):
+def summarize_repeatability(first, last, station, station_ok=True):
     c = _check("repeatability", "Repeatability and warm-up drift")
 
     def spread(rows, k):
@@ -1035,7 +996,12 @@ def summarize_repeatability(first, last, station):
                      [r["wall_s"] for r in allr])), 3)}
     cf = [r["cfo_hz"] for r in first if r["cfo_hz"] is not None]
     cl = [r["cfo_hz"] for r in last if r["cfo_hz"] is not None]
-    if cf and cl:
+    if not station_ok:
+        c["notes"].append("no station received: frequency drift not "
+                          "measured (a carrier offset on noise means nothing)")
+        for r in allr:
+            r["cfo_hz"] = None
+    elif cf and cl:
         drift = float(np.mean(cl) - np.mean(cf))
         c["data"]["cfo_drift_hz"] = round(drift, 2)
         c["data"]["cfo_drift_ppm"] = round(-drift / station * 1e6, 3)
@@ -1055,6 +1021,21 @@ def summarize_repeatability(first, last, station):
 # ===========================================================================
 # report
 # ===========================================================================
+def _vs_text(vs):
+    if not vs:
+        return "(reference)"
+    return (f"{vs['verdict']} (corr {vs['spectrum_corr']:.2f} / mirror "
+            f"{vs['mirror_corr']:.2f})")
+
+
+def _repair_text(fix):
+    if not fix:
+        return "-"
+    if fix.get("translated"):
+        return f"repaired ({fix.get('bytes_removed')} B)"
+    return "clean" if fix.get("translated") is False else "undecided"
+
+
 def write_markdown(rep, path):
     L = []
     sim = rep["environment"].get("simulated")
@@ -1106,18 +1087,21 @@ def write_markdown(rep, path):
             L.append("")
         if c["id"] == "capture_paths" and d.get("rows"):
             L.append("| Msps | path | received/requested | overruns | pilot dB "
-                     "| pilot phase rms | I/Q | wall s |")
-            L.append("|---|---|---|---|---|---|---|---|")
+                     "| pilot phase rms | I/Q (station) | vs file capture "
+                     "| newline repair | wall s |")
+            L.append("|---|---|---|---|---|---|---|---|---|---|")
             for r in d["rows"]:
                 if "orientation" not in r:
                     L.append(f"| {r['rate'] / 1e6:g} | {r['label']} | "
-                             f"{r.get('error') or r.get('skipped')} | | | | | |")
+                             f"{r.get('error') or r.get('skipped')} | | | | | | | |")
                     continue
                 L.append(f"| {r['rate'] / 1e6:g} | {r['label']} | "
                          f"{r['received']}/{r['requested']} | {r['overruns']} | "
                          f"{r['pilot_db']} | {r['pilot_phase_rms_rad']} | "
                          f"{r['orientation']['verdict']} "
                          f"({r['orientation']['ratio_db']:+.0f} dB) | "
+                         f"{_vs_text(r.get('vs_file'))} | "
+                         f"{_repair_text(r.get('newline_repair'))} | "
                          f"{r['wall_s']} |")
             L.append("")
         if c["id"] == "quiet" and d.get("spurs") is not None:
@@ -1142,7 +1126,8 @@ METHOD_NOTES = [
     "Station captures are tuned off-centre; 'I/Q' compares the power at the "
     "expected side with the mirror side. 'mirrored' means I and Q are "
     "swapped somewhere between the board and the analysis.",
-    "Overruns come from hackrf_transfer -B: the board's buffer filled because "
+    "Overruns come from hackrf_transfer -B via hackrfpy's buffer_stats=True "
+    "(None means unknown, not zero): the board's buffer filled because "
     "the host did not read in time. Each one is samples lost on the board.",
     "Pilot phase rms is how far the 19 kHz pilot's phase wanders from a "
     "straight line: lost samples add steps to it. It depends on the station, "
@@ -1315,6 +1300,14 @@ def main(argv=None):
             print("ERROR: hackrfpy is not installed:\n"
                   "    uv sync --extra examples-hackrf", file=sys.stderr)
             return 2
+        have = tuple(int(x) for x in re.findall(r"\d+", _version("hackrfpy") or "0")[:3])
+        if have < MIN_HACKRFPY:
+            print(f"ERROR: hackrfpy {_version('hackrfpy')} is too old; this "
+                  f"needs {'.'.join(map(str, MIN_HACKRFPY))} or later for "
+                  f"overrun counts and the Windows pipe repair:\n"
+                  "    uv sync --extra examples-hackrf --upgrade-package hackrfpy",
+                  file=sys.stderr)
+            return 2
         h = HackRF(tools_dir=args.tools_dir, verbose=False,
                    serial=args.serial)
 
@@ -1340,10 +1333,7 @@ def main(argv=None):
     rep["environment"] = env
     done(c_env)
     saver = Saver(out, env, enabled=not args.no_iq, snippet_ms=args.snippet_ms)
-    radio = Radio(h, out / "tmp", serial=args.serial,
-                  log=lambda s: print(s, flush=True))
-    if args.simulate:
-        radio.has_raw = False
+    radio = Radio(h, out / "tmp", log=lambda s: print(s, flush=True))
 
     try:
         if c_env["status"] != "FAIL":
@@ -1357,6 +1347,7 @@ def main(argv=None):
                         fh.write(f"{f:.0f},{pw:.2f}\n")
             if station is not None:
                 offset = c_band["data"]["offset_hz"]
+                ok = c_band["data"]["station_ok"]
                 first = []
                 if "repeatability" not in skip:
                     step("repeatability (start)")
@@ -1369,23 +1360,23 @@ def main(argv=None):
                 if "frequency" not in skip:
                     step("frequency accuracy")
                     done(check_frequency(radio, saver, station, offset,
-                                         gains)[0])
+                                         gains, ok)[0])
                 if "quiet" not in skip:
                     step("quiet frequency")
                     done(check_quiet(radio, saver, quiet, gains))
                 if "rate_ladder" not in skip:
                     step("rate ladder")
                     done(check_rate_ladder(radio, saver, station, offset,
-                                           gains, rates, rate_secs))
+                                           gains, rates, rate_secs, ok))
                 if "capture_paths" not in skip:
                     step("capture paths")
                     done(check_capture_paths(radio, saver, station, offset,
-                                             gains, path_rates, path_secs))
+                                             gains, path_rates, path_secs, ok))
                 if "repeatability" not in skip:
                     step("repeatability (end)")
                     last = check_repeatability(radio, station, offset, gains,
                                                reps, "end")
-                    done(summarize_repeatability(first, last, station))
+                    done(summarize_repeatability(first, last, station, ok))
     except KeyboardInterrupt:
         rep["interrupted"] = True
         print("\n[interrupted: writing what was measured so far]")

@@ -86,6 +86,24 @@ def spectrum_from_sweep(rows):
     return freqs, power
 
 
+# Sweep settings. hackrf_sweep's own default bin is 1 MHz, which says which
+# megahertz has energy but not which channel: on the first real diagnostics
+# run (2026-12-23) a strong station at 95.1 MHz sat in the 95.0-96.0 bin,
+# was scored at the bin centre, 95.5 MHz, 400 kHz off, and rejected for
+# having no pilot. One FM channel per bin removes the guess. The default
+# sweep gains (16/20) also under-read a whip antenna: the same run called the
+# band "flat" while a 20 Msps snapshot showed that station 28 dB up.
+SWEEP_BIN_HZ = 100e3
+SWEEP_GAIN = {"lna": 32, "vga": 28}      # hackrfpy RECOMMENDED_LNA / _VGA
+
+
+def sweep_band(h, lo, hi, num_sweeps=4):
+    """Sweep [lo, hi) at one bin per FM channel; returns (freqs, power_db)."""
+    rows = h.sweep_collect(lo, hi, num_sweeps=num_sweeps,
+                           bin_width=SWEEP_BIN_HZ, **SWEEP_GAIN)
+    return spectrum_from_sweep(rows)
+
+
 def find_stations(freqs, power_db, threshold_db=DETECT_THRESHOLD_DB,
                   min_spacing_hz=MIN_STATION_SPACING_HZ):
     """Station candidates: local maxima standing above the noise floor.
@@ -144,12 +162,45 @@ def find_quiet(freqs, power_db, stations, width_hz=QUIET_WIDTH_HZ,
 # ---------------------------------------------------------------------------
 # the session
 # ---------------------------------------------------------------------------
-def score_station(h, freq_hz):
-    """Auto-gain at freq_hz and measure what is really there.
+def refine_station(h, freq_hz, search_hz=300e3):
+    """Where is the carrier really? Probe at freq_hz and return the 100 kHz
+    channel within +/-search_hz holding the most energy.
 
-    Returns a dict with the chosen gain, peak counts, channel excess, and
-    the pilot excess -- the number that decides. None on capture failure.
+    Done BEFORE scoring: the pilot measure looks at the centre channel, so a
+    station scored even 200 kHz off reads as absent. Channel energy (not the
+    single biggest FFT bin) decides, so the DC spike cannot win: it is one
+    bin, an FM station spreads over ~150 kHz.
     """
+    iq = hackrf_probe_capture(h, SAMPLE_RATE, freq_hz, int(SAMPLE_RATE * 0.05),
+                              lna=SWEEP_GAIN["lna"], vga=SWEEP_GAIN["vga"],
+                              amp=False)
+    nfft = 4096
+    spec = np.zeros(nfft)
+    for k in range(max(1, len(iq) // nfft)):
+        seg = iq[k * nfft:(k + 1) * nfft]
+        if seg.size < nfft:
+            break
+        spec += np.abs(np.fft.fftshift(np.fft.fft(seg * np.hanning(nfft)))) ** 2
+    fb = np.fft.fftshift(np.fft.fftfreq(nfft, 1.0 / SAMPLE_RATE))
+    best, best_p = 0.0, -np.inf
+    for off in np.arange(-search_hz, search_hz + 1, 100e3):
+        sel = (np.abs(fb - off) <= 60e3) & (np.abs(fb) > 5e3)
+        pw = float(np.sum(spec[sel]))
+        if pw > best_p:
+            best, best_p = float(off), pw
+    return round((freq_hz + best) / 100e3) * 100e3
+
+
+def score_station(h, freq_hz, refine=True):
+    """Find the carrier near freq_hz, auto-gain on it, and measure it.
+
+    Returns a dict with the (refined) frequency, the chosen gain, peak
+    counts, channel excess, and the pilot excess -- the number that decides.
+    refine=False scores exactly freq_hz (for a station the user named).
+    """
+    if refine:
+        freq_hz = refine_station(h, freq_hz)
+
     def probe(lna, vga, amp):
         return hackrf_probe_capture(h, SAMPLE_RATE, freq_hz, int(SAMPLE_RATE * 0.05),
                                     lna=lna, vga=vga, amp=amp)
@@ -160,21 +211,6 @@ def score_station(h, freq_hz):
                               lna=r["lna"], vga=r["vga"], amp=r["amp"])
     health = capture_health(iq, SAMPLE_RATE, channel_bw_hz=CHANNEL_BW)
     pilot = fm_pilot_excess_db(iq, SAMPLE_RATE)
-    # Refine the frequency from the capture itself: sweep bins rarely sit on
-    # a channel, so find where the carrier's energy actually is (within
-    # +/-300 kHz) and snap that onto the 100 kHz channel grid. The pilot
-    # survives a sub-channel tuning offset (the discriminator turns a
-    # carrier offset into a DC term, not into pilot loss), so the score
-    # above stays valid for the refined frequency.
-    nfft = 8192
-    spec = np.zeros(nfft)
-    for k in range(min(16, len(iq) // nfft)):
-        spec += np.abs(np.fft.fftshift(
-            np.fft.fft(iq[k * nfft:(k + 1) * nfft] * np.hanning(nfft)))) ** 2
-    fbins = np.fft.fftshift(np.fft.fftfreq(nfft, 1.0 / SAMPLE_RATE))
-    win = np.abs(fbins) <= 300e3
-    off = float(fbins[win][np.argmax(spec[win])])
-    freq_hz = round((freq_hz + off) / 100e3) * 100e3
     return {"freq": freq_hz, "lna": r["lna"], "vga": r["vga"],
             "amp": r["amp"], "status": r["status"],
             "counts": health["adc_counts"],
@@ -233,8 +269,7 @@ def run_preflight(h, band, candidates=3, out=sys.stdout):
     sweep_lo = lo - 2e6
     p(f"\n== 2. band sweep {sweep_lo / 1e6:g}-{hi / 1e6:g} MHz "
       f"(stations ranked within {lo / 1e6:g}-{hi / 1e6:g}) ==")
-    rows = h.sweep_collect(sweep_lo, hi, num_sweeps=4)
-    freqs, power = spectrum_from_sweep(rows)
+    freqs, power = sweep_band(h, sweep_lo, hi)
     if len(freqs) == 0:
         p("   FAIL: sweep returned nothing")
         return False, report
@@ -355,7 +390,7 @@ class SimulatedRadio:
         return {"ready": True, "boards": [{"firmware": "simulated"}],
                 "warnings": []}
 
-    def sweep_collect(self, lo, hi, num_sweeps=1, bin_width=100e3):
+    def sweep_collect(self, lo, hi, num_sweeps=1, bin_width=100e3, **k):
         rows = []
         rng = np.random.default_rng(self.seed)
         for _ in range(num_sweeps):

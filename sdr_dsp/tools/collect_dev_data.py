@@ -662,7 +662,8 @@ def main():
                 lo, hi = ds["sweep"]
                 print(f"   sweep {lo/1e6:g}-{hi/1e6:g} MHz ...")
                 try:
-                    rowsx = h.sweep_collect(lo, hi, num_sweeps=2)
+                    rowsx = h.sweep_collect(lo, hi, num_sweeps=2, bin_width=100e3,
+                                            lna=32, vga=28)
                     sp = folder / "fm_band_sweep.csv"
                     with open(sp, "w", newline="\n") as f:
                         f.write("date,time,hz_low,hz_high,bin_width,"
