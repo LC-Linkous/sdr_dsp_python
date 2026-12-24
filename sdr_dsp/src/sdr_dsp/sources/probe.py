@@ -26,22 +26,26 @@ many other tools' native format -- pass your own for cu8, ci16, ...).
 ``capture_to_file`` for hackrfpy, plus ``hackrf_probe_capture`` and
 ``make_hackrf_prober`` with the familiar ``lna, vga, amp`` signature.
 
-Why a file -- the short version of a real debugging session. A capture
-streamed from a tool's stdout through a subprocess pipe into Python has a
-Python reader in the loop. At high rates (8 Msps of int8 IQ is 16 MB/s) a
-stalled reader backs the pipe up and samples are dropped inside the capture
-tool. Dropped samples are phase discontinuities, and FM lives in phase: the
-demodulated noise floor rises ~15-20 dB, the 19 kHz stereo pilot drowns, and
-every quality measurement lies -- while counts, tuning and the power spectrum
-all still look healthy. Measured on Windows with a HackRF One, same board,
-antenna, station and gain, minutes apart:
+Why a file -- the short version of a real debugging session. A file depends
+on nothing but the tool writing bytes to disk; a stream from a tool's stdout
+also depends on how that tool and the OS treat its stdout, and on the Python
+reader keeping up. On Windows, hackrf_transfer's `-r -` output went through
+the C runtime's text mode, which writes every 0x0A byte as 0x0D 0x0A; each
+inserted byte swaps I and Q for everything after it. FM lives in phase, so
+the demodulated noise floor rose ~15-20 dB and the 19 kHz stereo pilot
+drowned, while counts, tuning and the power spectrum all still looked
+healthy. (It was first blamed on dropped samples; hackrfpy 1.3.0 found the
+real cause and repairs the stream.) Measured on Windows with a HackRF One,
+same board, antenna, station and gain, minutes apart:
 
     pipe capture:            channel  +7.2 dB   pilot  +1.4 dB
     capture to file:         channel +17.5 dB   pilot +19.4 dB
     reference file (by ear): channel +20.6 dB   pilot +26.5 dB
 
-So every probe that feeds a measurement should be captured the way a trusted
-recording is made: written straight to disk and loaded afterwards.
+So every probe that feeds a measurement is captured the way a trusted
+recording is made: written straight to disk and loaded afterwards. That stays
+the rule even with the repair in place: it holds for any radio's tool, and a
+file's length can be checked against what was asked for.
 
 ``dedup_warnings`` is the companion for probe loops: a gain search takes ~16
 probes, and a capture tool that prints the same notice on each one buries

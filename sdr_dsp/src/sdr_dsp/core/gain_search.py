@@ -26,10 +26,19 @@ and the LNA -- improves what is there to record.
 
 So the search runs in two stages when a quality metric is available:
 
-1. **Front end for SNR.** Probe frontend combinations at the level stage's
-   minimum (so nothing is excluded by clipping) and score each with the
-   caller's ``quality`` function. Keep the front end that measures best; on
-   ties prefer less gain.
+1. **Front end for SNR.** Probe each frontend combination and score it with
+   the caller's ``quality`` function, with the level stage set so the ADC is
+   actually driven (``SCORE_MIN_COUNTS`` or more): a starved 8-bit ADC adds
+   its own quantization noise and scores every front end as noise. Keep the
+   front end that measures best; on ties prefer less gain.
+
+   The "VGA does not change SNR" premise holds only above that level. Bench
+   data (HackRF One, 2026-12-23): on 97.9 MHz at LNA 32 the pilot read +9 dB
+   at VGA 6 (3 counts), +35 dB at VGA 24 (10 counts) and +37 dB at VGA 42
+   (65 counts). Scoring every front end at VGA 0, as this used to, put the
+   ADC at 2-3 counts: a station giving +20 dB once driven scored +1.6 dB and
+   was reported "too_weak", and a weaker one was given LNA 0 because, all
+   scores being noise, the tie went to the least gain.
 2. **Level.** With the front end fixed, walk the level stage until the peak ADC
    level sits in the target window. On a radio with no separate level stage
    (e.g. an RTL-SDR's single gain), this walks the SNR-chosen frontend knob
@@ -71,6 +80,13 @@ def peak_counts(iq: Any, full_scale: float = 128.0) -> float:
         return 0.0
     return float(max(np.max(np.abs(iq.real)),
                      np.max(np.abs(iq.imag)))) * float(full_scale)
+
+
+# Before a front end is scored, the level stage is raised until the ADC sees
+# at least this many counts (of 128): below it, 8-bit quantization noise
+# rather than the front end decides the score. Bench data in the module
+# docstring; the pilot stopped improving with VGA above ~10-20 counts.
+SCORE_MIN_COUNTS = 20.0
 
 
 def _snap(value: float, steps: Sequence[Any]) -> Any:
@@ -233,6 +249,7 @@ def search_gain_model(
     """
     lo, hi = target
     probes: list = []
+    score_lo = min(SCORE_MIN_COUNTS, lo)
 
     def take(settings: dict[str, Any]) -> tuple[Any, float]:
         iq = probe(settings)
@@ -247,40 +264,95 @@ def search_gain_model(
     # frontend stages we may escalate through (never the level knob itself)
     escalate = [s for s in model.frontend if s.name != lvl.name]
 
+    def move(cur: Any, target_db: float, direction: int) -> Any:
+        """Snap target_db to the grid, but never stay put: if snapping lands
+        back on `cur`, take the next grid step in `direction`. On a
+        non-uniform grid (the R820T's 0.5 dB steps near the bottom, 4 dB
+        steps elsewhere) a step sized from the GLOBAL minimum gap can be
+        smaller than the local gap, and the walk used to snap back to the
+        same value and probe it until the budget ran out."""
+        new = _snap(min(steps[-1], max(steps[0], target_db)), steps)
+        if new == cur:
+            idx = steps.index(cur) + direction
+            if 0 <= idx < len(steps):
+                new = steps[idx]
+        return new
+
+    aim = float(np.sqrt(score_lo * min(hi, clip)))   # mid-window, in dB terms
+
+    def driven(s: dict[str, Any]) -> tuple[Any, float] | None:
+        """Probe front end `s` with the level stage moved until the ADC sees
+        at least score_lo counts (or the level stage is at its maximum), so
+        the quality score measures the front end, not ADC quantization. At
+        most 3 probes. None if it clips even at the minimum level."""
+        iq, c = None, 0.0
+        for _ in range(3):
+            iq, c = take(s)
+            cur = s[lvl.name]
+            if c >= clip:
+                if cur == steps[0]:
+                    return None
+                s[lvl.name] = move(cur, cur - max(min_step, 20 * np.log10(c / aim)), -1)
+            elif c < score_lo and cur < steps[-1]:
+                s[lvl.name] = move(cur, cur + max(min_step,
+                                                  20 * np.log10(aim / max(c, 0.5))), +1)
+            else:
+                return iq, c
+        return (iq, c) if c < clip else None
+
     # ---- stage 1: choose the front end by measured signal quality --------
     best_q = None
+    best_level = None
     if quality is not None and model.frontend:
-        best = None                                  # (q, -db, combo)
+        best = None                                  # (q, -db, combo, level)
+        guess = None          # total gain (dB) that drove the last combo
         for combo in model.frontend_grid():
             s = dict(settings)
             s.update(combo)
             if lvl.role != "frontend":
-                # score at min level. Only when the level knob is a SEPARATE
-                # stage: on a one-knob radio the level stage IS the frontend
-                # stage being swept, and forcing it to its minimum here would
-                # probe the same setting once per step and score none of the
-                # others.
-                s[lvl.name] = steps[0]
-            iq, c = take(s)
-            if c >= clip:
-                continue                             # clipping: can't score SNR
+                # The level knob is a SEPARATE stage: score with the ADC
+                # driven. (On a one-knob radio the level stage IS the
+                # frontend stage being swept; it is scored as is.) Start
+                # from the level that drove the previous combo, shifted by
+                # the front-end difference: total gain sets the level, so
+                # this usually lands in one probe.
+                if guess is None:
+                    s[lvl.name] = steps[len(steps) // 3]
+                else:
+                    s[lvl.name] = _snap(min(steps[-1], max(steps[0],
+                                        guess - model.frontend_db(combo))), steps)
+                got = driven(s)
+                if got is None:
+                    continue                         # clips at min level
+                iq, c = got
+                if c >= score_lo:
+                    guess = model.frontend_db(combo) + lvl.db(s[lvl.name])
+            else:
+                iq, c = take(s)
+                if c >= clip:
+                    continue                         # clipping: can't score SNR
             q = quality(iq)
             if q is None:
                 continue
             key = (q, -model.frontend_db(combo))
             if best is None or key > best[:2]:
-                best = (q, -model.frontend_db(combo), combo)
+                best = (q, -model.frontend_db(combo), combo, s.get(lvl.name))
         if best is not None:
             best_q = best[0]
             settings.update(best[2])
+            best_level = best[3]
     else:
         settings.update(model.default_frontend())
 
     # ---- stage 2: walk the level stage until the level sits in the window -
     # If the level knob is a frontend stage that stage 1 just chose by SNR,
-    # start the walk FROM that choice; otherwise from the legacy 1/3 point.
+    # start the walk FROM that choice. Otherwise start from the level that
+    # drove the chosen front end in stage 1 (already near the window), or
+    # from the legacy 1/3 point when there was no stage 1.
     if lvl.role == "frontend" and quality is not None and model.frontend:
         pass                                         # keep the SNR-chosen value
+    elif best_level is not None:
+        settings[lvl.name] = best_level
     else:
         settings[lvl.name] = steps[len(steps) // 3]
 
@@ -301,20 +373,6 @@ def search_gain_model(
                 settings[s.name] = s.steps[idx + 1]
                 return True
         return False
-
-    def move(cur: Any, target_db: float, direction: int) -> Any:
-        """Snap target_db to the grid, but never stay put: if snapping lands
-        back on `cur`, take the next grid step in `direction`. On a
-        non-uniform grid (the R820T's 0.5 dB steps near the bottom, 4 dB
-        steps elsewhere) a step sized from the GLOBAL minimum gap can be
-        smaller than the local gap, and the walk used to snap back to the
-        same value and probe it until the budget ran out."""
-        new = _snap(min(steps[-1], max(steps[0], target_db)), steps)
-        if new == cur:
-            idx = steps.index(cur) + direction
-            if 0 <= idx < len(steps):
-                new = steps[idx]
-        return new
 
     # The probe that ends up closest to the window is what gets reported,
     # with ITS counts -- not the last probe's counts against the NEXT
@@ -407,7 +465,10 @@ def search_gain(
     """Find (lna, vga, amp) for a usable HackRF capture. Returns a result dict.
 
     A thin wrapper over :func:`search_gain_model` with the HackRF gain model,
-    kept for the ``probe(lna, vga, amp)`` callers. Args and semantics are
+    kept for the ``probe(lna, vga, amp)`` callers. The model assumes SNR
+    improves with amp and LNA gain but not VGA gain, which is right for the
+    HackRF in principle; on real hardware it has been checked on FM stations
+    at one location, not across bands or antennas. Args and semantics are
     unchanged from before the GainModel refactor:
 
         probe:     ``probe(lna, vga, amp) -> iq`` (a short normalized capture).

@@ -37,6 +37,9 @@ class LoopDiagnostics:
     lock:     per-sample boolean trace -- True where the error variance over a
               sliding window is below the lock threshold.
     locked:   summary -- True if the loop was locked over the final portion.
+              This means the correction SETTLED, not that a signal is there:
+              a narrow loop settles on noise too, so pair it with an energy
+              or SNR check before trusting the output.
     """
     error: np.ndarray
     estimate: np.ndarray

@@ -53,7 +53,7 @@ they are measured; the 20 Msps rate test needs ~120 MB free there, briefly.
 That temp folder is on the same disk as --out on purpose: at high rates the
 file path is only as fast as the disk, and the rate ladder measures that too.
 
-Needs hackrfpy >= 1.3.0 and hackrf-tools (not for --simulate). Every
+Needs hackrfpy >= 1.3.1 and hackrf-tools (not for --simulate). Every
 capture goes through hackrfpy's public API with buffer_stats=True, which has
 the board count overruns (hackrf_transfer -B, hackrf-tools 2022.09.1 and
 later); with older tools hackrfpy reports the count as unknown and so does
@@ -313,7 +313,7 @@ def noise_report(iq, sample_rate, nfft=4096, n_spurs=8):
 # ===========================================================================
 # capturing
 # ===========================================================================
-MIN_HACKRFPY = (1, 3, 0)
+MIN_HACKRFPY = (1, 3, 1)      # 1.3.1: short or weak Windows pipe streams repaired
 
 
 class Radio:
@@ -479,7 +479,7 @@ class Saver:
         if self.env.get("simulated"):
             meta["global"]["core:description"] = "SIMULATED. " + note
         (self.dir / f"{name}.sigmf-meta").write_text(
-            json.dumps(meta, indent=2) + "\n", newline="\n")
+            json.dumps(meta, indent=2) + "\n", encoding="utf-8", newline="\n")
         rec = {"path": f"iq/{name}.iq", "bytes": len(raw), "sha256": sha,
                "seconds": round(len(raw) / 2 / rate, 4)}
         self.files.append(rec)
@@ -547,7 +547,9 @@ def check_environment(h, args, out_dir):
     for w in env["hackrf_info_warnings"]:
         c["status"] = _worse(c["status"], "WARN")
         c["notes"].append(f"hackrf_info: {w}")
-    c["summary"] = (f"{b0.get('name') or 'board'}, serial {env['serial']}, "
+    name = b0.get("name") or "board"           # hackrf_info: "2 (HackRF One)"
+    m = re.match(r"\s*\d+\s*\((.*)\)\s*$", name)
+    c["summary"] = (f"{m.group(1) if m else name}, serial {env['serial']}, "
                     f"firmware {env['firmware']}, hackrf-tools "
                     f"{env['tools_version']}")
     return c, env
@@ -849,8 +851,16 @@ def check_capture_paths(radio, saver, station, offset, gains, rates, secs,
             why = []
             if r["short_by"] > 0:
                 why.append(f"{r['short_by']} samples short")
+            tail_overruns = False
             if r.get("overruns"):
-                why.append(f"{r['overruns']} overruns")
+                if r["path"] == "receiver":
+                    # open_receiver's count covers the whole child, which
+                    # keeps streaming into an unread pipe from the end of
+                    # read() until close() stops it; at 8+ Msps that gap
+                    # alone can overrun. Judged below by the samples read.
+                    tail_overruns = True
+                else:
+                    why.append(f"{r['overruns']} overruns")
             vs = r.get("vs_file") or {}
             if vs.get("verdict") == "mirrored":
                 why.append(f"mirror image of the file capture (spectrum "
@@ -878,6 +888,17 @@ def check_capture_paths(radio, saver, station, offset, gains, rates, secs,
                     f"Windows newline translation ({fix.get('bytes_removed')} "
                     f"bytes removed); expected on Windows, harmless once "
                     f"repaired")
+            if tail_overruns and not why:
+                c["status"] = _worse(c["status"], "WARN")
+                c["notes"].append(
+                    f"{r['label']} @ {rate / 1e6:g} Msps: {r['overruns']} "
+                    f"overrun(s) in the run, but the samples read match the "
+                    f"file capture. The count includes the time after the "
+                    f"last read(), before close() stopped the tool, when "
+                    f"nothing reads the pipe; samples lost then were never "
+                    f"returned.")
+            elif tail_overruns:
+                why.append(f"{r['overruns']} overruns")
             if why:
                 r["problems"] = why
                 problems.append(f"{r['label']} @ {rate / 1e6:g} Msps: "
@@ -1119,7 +1140,7 @@ def write_markdown(rep, path):
     for n in rep["method_notes"]:
         L.append(f"- {n}")
     L.append("")
-    Path(path).write_text("\n".join(L), newline="\n")
+    Path(path).write_text("\n".join(L), encoding="utf-8", newline="\n")
 
 
 METHOD_NOTES = [
@@ -1341,7 +1362,7 @@ def main(argv=None):
             c_band, station, quiet, gains, (sf, sp) = check_band(h, args, radio)
             done(c_band)
             if len(sf):
-                with open(out / "band_sweep.csv", "w", newline="\n") as fh:
+                with open(out / "band_sweep.csv", "w", encoding="utf-8", newline="\n") as fh:
                     fh.write("freq_hz,power_db\n")
                     for f, pw in zip(sf, sp, strict=True):
                         fh.write(f"{f:.0f},{pw:.2f}\n")
@@ -1391,7 +1412,7 @@ def main(argv=None):
         overall = _worse(overall, c["status"])
     rep["overall"] = overall
     (out / "report.json").write_text(json.dumps(rep, indent=2, default=_jsonable)
-                                     + "\n", newline="\n")
+                                     + "\n", encoding="utf-8", newline="\n")
     write_markdown(rep, out / "report.md")
     z = make_bundle(out, stamp, include_iq=not args.no_iq_in_bundle)
     print(f"\n== {overall} ==  report: {out / 'report.md'}")

@@ -4,7 +4,8 @@
 A companion to the real over-the-air fm_2Msps.iq: this makes a station from
 scratch, so every parameter is known. It is a full stereo
 multiplex (L+R, 19 kHz pilot, 38 kHz DSB-SC L-R, a small RDS-like carrier at
-57 kHz), pre-emphasized, frequency-modulated at 75 kHz peak deviation, with
+57 kHz: random bits, not decodable RDS groups, so not RDS ground truth),
+pre-emphasized, frequency-modulated at 75 kHz peak deviation, with
 receiver-like impairments stamped on top (noise, DC offset, a small carrier
 frequency offset), quantized to ci8 exactly as a HackRF capture would be.
 

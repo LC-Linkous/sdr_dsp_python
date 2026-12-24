@@ -152,7 +152,7 @@ def build_plan():
                      purpose="station at +250 kHz; recover with --tune 250e3"),
                 dict(name="fm_offset_m400k", freq_offset=+400_000, rate=2e6,
                      secs=0.5, gain_db=0, expect="signal",
-                     purpose="station at -400 kHz; recover with --tune -400e3"),
+                     purpose="station at -400 kHz; recover with --tune=-400e3"),
                 dict(name="fm_offset_p750k", freq_offset=-750_000, rate=2e6,
                      secs=0.5, gain_db=0, expect="signal",
                      purpose=("station at +750 kHz, near the band edge: "

@@ -51,6 +51,7 @@ PILOT_OK_DB = 6.0             # pilot excess above this = broadcast FM present
 DETECT_THRESHOLD_DB = 6.0     # sweep prominence for a station candidate
 MIN_STATION_SPACING_HZ = 300_000
 QUIET_WIDTH_HZ = 400_000      # a quiet spot must be this wide
+QUIET_TRIES = 3                # quiet candidates to verify before giving up
 QUIET_MARGIN_DB = 3.0         # ...and within this of the band's noise floor
 
 REGIONS = {
@@ -270,6 +271,12 @@ def run_preflight(h, band, candidates=3, out=sys.stdout):
     p(f"\n== 2. band sweep {sweep_lo / 1e6:g}-{hi / 1e6:g} MHz "
       f"(stations ranked within {lo / 1e6:g}-{hi / 1e6:g}) ==")
     freqs, power = sweep_band(h, sweep_lo, hi)
+    # hackrf_sweep covers whole tuning steps, so rows run past `hi` (a real
+    # run returned up to 128 MHz). Above 108 MHz is aviation: VOR beacons
+    # and airband AM. Left in, it put a 119.8 MHz airband carrier among the
+    # FM candidates and offered 113.1 MHz (a VOR channel) as "quiet".
+    keep = (freqs >= sweep_lo) & (freqs < hi)
+    freqs, power = freqs[keep], power[keep]
     if len(freqs) == 0:
         p("   FAIL: sweep returned nothing")
         return False, report
@@ -288,7 +295,7 @@ def run_preflight(h, band, candidates=3, out=sys.stdout):
     report["band_alive"] = True
 
     stations = [(f, prom) for f, prom in find_stations(freqs, power)
-                if f >= lo]
+                if lo <= f < hi]
     p(f"   {len(stations)} station candidate(s) above "
       f"+{DETECT_THRESHOLD_DB:g} dB")
 
@@ -326,25 +333,35 @@ def run_preflight(h, band, candidates=3, out=sys.stdout):
     # but keep it away from EVERY peak, ranked or not, so a below-band
     # carrier can't be blessed just because it wasn't a ranking candidate
     all_peaks = find_stations(freqs, power)
-    quiet_hz = find_quiet(freqs, power, all_peaks)
-    if quiet_hz is None:
-        p("   ! no sufficiently empty spot inside the sweep span; the "
-          "negative-control")
-        p("   captures (data_5) will need a frequency chosen by hand.")
-    else:
-        # check it at the gain the corpus will be recorded at
-        g = (dict(lna=good[0]["lna"], vga=good[0]["vga"], amp=good[0]["amp"])
-             if good else {})
-        ok_q, qh, qp = verify_quiet(h, quiet_hz, **g)
-        report["quiet_hz"] = quiet_hz
+    # check candidates at the gain the corpus will be recorded at
+    g = (dict(lna=good[0]["lna"], vga=good[0]["vga"], amp=good[0]["amp"])
+         if good else {})
+    # A busy band can have a spot that looks empty in the sweep and is not
+    # (the real run's only candidate was rejected), so try a few, each kept
+    # away from the ones already rejected.
+    exclude = list(all_peaks)
+    quiet_hz = None
+    for _attempt in range(QUIET_TRIES):
+        cand = find_quiet(freqs, power, exclude)
+        if cand is None:
+            break
+        ok_q, qh, qp = verify_quiet(h, cand, **g)
+        report["quiet_hz"] = cand
         report["quiet_verified"] = ok_q
         pil = "n/a" if qp is None else f"{qp:+.1f} dB"
-        p(f"   candidate {quiet_hz / 1e6:.2f} MHz: "
+        p(f"   candidate {cand / 1e6:.2f} MHz: "
           f"{qh['adc_counts']:.1f}/128 counts ({qh['verdict']}), "
           f"pilot {pil} -> "
           f"{'verified quiet' if ok_q else 'NOT quiet, rejected'}")
-        if not ok_q:
-            report["quiet_hz"] = None
+        if ok_q:
+            quiet_hz = cand
+            break
+        report["quiet_hz"] = None
+        exclude.append((cand, 0.0))
+    if quiet_hz is None:
+        p("   ! no verified quiet spot inside the sweep span; the "
+          "negative-control")
+        p("   captures (data_5) will need a frequency chosen by hand.")
 
     p("\n== verdict ==")
     if not good:
