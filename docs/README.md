@@ -26,7 +26,6 @@ Start at the quickstart: [`../sdr_dsp/README.md`](../sdr_dsp/README.md)
 
 | File | Who it is for |
 |---|---|
-| [`TODO.md`](TODO.md) | Open work in priority order, plus known limitations. |
 | [`LOG.md`](LOG.md) | The dated development log, newest first: what was tried, measured, and why. |
 | [`notes/`](notes/) | One-off investigation notes (currently the packet-capture converter note). |
 

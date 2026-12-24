@@ -9,6 +9,209 @@ that have hooks, but have not been implemented yet.
 
 
 
+## 2026-12-23 — First bench session: gain search, live chain and quiet search fixed
+
+`tools/bench_session.py --station 95.1e6 --antenna-off --ism433` on the
+Windows bench (hackrfpy 1.3.1). What it measured, and what it changed:
+
+- **The gain search scored front ends with a starved ADC.** Its premise is
+  that the VGA does not change SNR. The grid says that holds only once the
+  ADC is driven: on 97.9 MHz at LNA 32 the pilot read +9 dB at VGA 6
+  (3 counts), +35 dB at VGA 24 (10 counts), +37 dB at VGA 42 (65 counts).
+  Above ~20 counts the premise holds (97.9 MHz: +0.6 dB across VGA 36-42;
+  99.7 MHz: +0.2 dB across VGA 56-62), and LNA and amp do what the model
+  says (99.7 MHz: +19.6 dB from LNA 0 to 24 at VGA 62; the amp +22 dB).
+  But stage 1 scored every LNA/amp combination at VGA 0, 2-3 counts, where
+  all of them read as noise; ties then went to the least gain. 99.7 MHz got
+  LNA 8 / VGA 62 and a +2 dB pilot, where LNA 24 gives +20 dB. Each front
+  end is now scored with the level stage raised until the ADC sees at least
+  `SCORE_MIN_COUNTS` (20), carried from one combination to the next so it
+  usually costs one probe, and the level walk starts from the winner's
+  level. The test mocks never rounded to int8, so none of them could show
+  this; `StarvedADCRadio` does, and its two tests fail on the old search.
+  On it the search now lands within 0.5 dB of the best attainable pilot at
+  every signal level (about 18 probes, was about 15).
+- **The live path came in ~2,500-sample pieces.** hackrfpy's `blocks()`
+  yields each pipe read as it arrives (15,858 pieces in 20 s), not
+  `read_samples` blocks. Two consequences in sdr_dsp: `FMStream` dropped the
+  remainder of every piece not divisible by its decimation (about 15,000
+  small losses; on this recording the audio was unaffected beyond a 0.08 %
+  timing slip), and the per-call overhead used 64 % of real time.
+  `FMStream` now carries the remainder (any chunking gives the same audio,
+  tested), and `HackRFCapture.blocks()` re-blocks to its `block_size`.
+- **Quiet search:** every candidate carried a narrow line 15-20 dB up. The
+  no-antenna capture shows the same at 96.0 MHz (+18.6 dB), so these are
+  the receiver's own spurs. Candidates are now judged on broadband channel
+  energy (`quiet_enough`); by that, 96.15 MHz (+1.1 dB, pilot +0.7 dB) from
+  this run qualifies.
+- **The live chain itself is clean:** 20 s streamed with 0 overruns and the
+  newline repair active (537 KB removed); pilot +29 dB, L-R +15.7 dB, RDS
+  +23.2 dB, side/mono 0.47, pilot phase rms 0.076 rad (tuned centred, so the
+  DC spike sits in the channel).
+- **No antenna:** floor -42.7 dBFS at the station's gain, pilot gone.
+- **Script fixes:** reports are written as UTF-8 (report.md came back in
+  cp1252 from Windows); live blocks are timed against their own length;
+  the board name no longer shows hackrf_info's ID ("2 (HackRF One)"); the
+  gain-grid summary counts only points at 20+ counts.
+- 433 MHz: nothing heard, as expected with an FM antenna.
+
+## 2026-12-23 — `tools/bench_session.py`; the hardware smoke test passes on 95.1 MHz
+
+With `SDR_DSP_TEST_FM_HZ=95.1e6` all six hardware smoke tests passed on the
+Windows bench: board detection, the live `blocks()` stream, ADC health, the
+stereo pilot, broadcast audio through the streaming chain, and pipe = file.
+
+`tools/bench_session.py` collects what is still unmeasured, receive-only:
+- *live_stream:* N s of `open_receiver().blocks()` through
+  `live_fm_listen.FMStream` in real time, to `live_mono.wav`, timing every
+  block against its duration; the first seconds of raw IQ are decoded by
+  `fm_receiver.py --stereo` to `stereo.wav`, with pilot / L-R / 57 kHz levels,
+  side/mono and pilot phase continuity (`composite_report`; on the shipped
+  103.7 MHz capture: pilot +16.9 dB, L-R +5.4 dB, side/mono 0.44).
+- *gain_model:* pilot excess over an LNA / VGA / amp grid centred on each
+  station's own working gain, on up to three received stations of
+  different strengths: the check of the assumption `search_gain` rests on.
+- *quiet:* candidates across 76-108 MHz, judged with the DC offset removed
+  and the DC bins excluded (`channel_emptiness`). `capture_health` cannot
+  call a HackRF frequency empty: its LO leakage sits in the centre channel
+  and reads as a carrier (it passed an empty 103.7 MHz on the bench, and
+  "ok" on every empty simulated candidate).
+- *antenna_off* and *ism433*, opt-in with prompts: the receiver's own noise
+  floor, and a real 433.92 MHz remote burst (OOK pulses merged into key
+  presses, with a symbol-rate estimate).
+
+## 2026-12-23 — First run of `tests/test_hardware_rx_smoke.py` on a board
+
+Windows, HackRF One, run without `SDR_DSP_TEST_FM_HZ`, so at the default
+103.7 MHz, which is not receivable there. Board detection, the
+`HackRFCapture.blocks()` stream (its first live run: complex64, in range, the
+requested length) and `capture_health` at 32/28 passed. The pilot test
+failed correctly (+0.7 dB: no station). Two tests misreported the missing
+station: the streaming-audio test failed on demodulated noise (-15 dB
+"tilt"), and the pipe-vs-file test passed by comparing noise with noise.
+Both now depend on a `station` fixture that skips them, naming the fix, when
+the file capture has no pilot, so a missing station shows as one failure.
+Checked offline with noise and with the 103.7 MHz recording standing in for
+the board: noise gives the pilot failure plus two skips, the recording passes
+all six. The docstring's "hackrfpy 1.1.0 collection defaults" now says
+RECOMMENDED_* gains and shows the PowerShell line for the station.
+
+## 2026-12-23 — `docs/TODO.md` removed
+
+The list had drifted from the code, so it is gone rather than maintained;
+open work lives in the issue tracker. Its references were updated (the docs
+index, the hardware-report issue template, one test message). Two known
+limitations it held that no other doc stated moved to where a user meets
+them: `LoopDiagnostics.locked` now says a loop settles on noise too, and
+`search_gain` says its gain model is checked on FM at one location only.
+`make_synthetic_sample.py` says its 57 kHz carrier is not decodable RDS. The
+rest were already documented (`MODULATIONS.md`, the `snr_db` and
+`Pipeline.run` docstrings, `CONTRIBUTING.md`) or are now enforced (hackrfpy
+>= 1.3.1). Older entries below still mention the file; they are history.
+
+## 2026-12-23 — hackrfpy 1.3.0: diagnostics move onto its API; Windows cause corrected
+
+hackrfpy 1.3.0 (now the minimum) adds `buffer_stats=True` on every receive
+path, `last_transfer_stats` / `PersistentReceiver.transfer_stats`, a public
+`parse_transfer_stats`, and a repair for the Windows pipe corruption, which
+turned out to be text-mode stdout in hackrf_transfer (0x0A -> 0x0D 0x0A,
+swapping I/Q), not dropped samples.
+
+- `tools/hackrf_diagnostics.py` no longer runs hackrf_transfer itself or
+  parses its stderr. Every capture goes through hackrfpy with
+  `buffer_stats=True`; the capture-path check compares `capture()` to a file,
+  `capture_array()` and `open_receiver()` and reports hackrfpy's newline
+  repair per path. Two reasons beyond tidiness: the raw `-r -` pipe it read
+  would itself be text-mode damaged on Windows, and its old "tools without
+  -B" fallback was wrong (hackrf_transfer answers an unknown option with
+  usage on stdout and exit 0; hackrfpy probes `-h` instead).
+- The fake hackrf_transfer in the tests now answers `-h`, prints its
+  statistics on Ctrl-C as the real tool does, and can apply text-mode
+  translation; a test runs the real hackrfpy repair against it.
+- The September explanation is corrected where it was repeated:
+  `sources/probe.py` (module docstring), `fm_band_explorer.py`,
+  `diagnose_rate.py`, two test docstrings, TODO.md, and the 2026-09-20 entry
+  here. Probes stay file-backed.
+
+**First real run (Windows 10, hackrf-tools git-b1dbb47, firmware 2024.02.1).**
+- *The repair works on real hardware.* Both pipe paths reported newline
+  translation and hackrfpy removed it (2.9 KB at 2 Msps, ~43 KB at 8 Msps).
+  The repaired captures match the file capture: the same DC offset
+  (+1.26-1.38j counts), spectrum correlation 0.84 / 0.94 against 0.10 / 0.17
+  for its mirror, image rejection -46 to -48 dB on every path.
+- *Overruns are real on this host.* 563 at 20 Msps through the file path,
+  and one at 8 Msps through `open_receiver()`; 2-10 Msps file captures were
+  clean. hackrf_info warns of two other devices on the same USB bus.
+- *The board itself is good:* I/Q imbalance -0.005 dB / -0.35 deg, image
+  rejection -50 dB, DC 1.5 dB under the noise at 32/28. Spurs at +500.0 kHz
+  and -957.5 kHz from the LO.
+- *103.7 MHz is not on the air at that location* (pilot ~0 dB). A 20 Msps
+  snapshot from the same run shows 95.1 MHz (pilot +25.8 dB in 50 ms),
+  106.1 (+21.2), 101.3 (+18.9), 101.9 (+15.0) and 97.5 (+13.1).
+
+**Fixed from that run:**
+- *Station finding missed off-centre stations.* Preflight swept with
+  hackrf_sweep's default 1 MHz bins and 16/20 gains, then scored each
+  candidate at its bin centre: 95.1 MHz was scored at 95.5, 400 kHz off,
+  and rejected. Sweeps now use 100 kHz bins at 32/28
+  (`preflight_collection.sweep_band`, also in the band explorer and both
+  collectors' sweep CSVs), and `score_station` finds the carrier before
+  scoring it (`refine_station`). The simulated radio had always swept at
+  100 kHz, which is why no test caught it.
+- *Station checks ran with no station.* A named station that is not
+  received now fails the band check, lists what is receivable with a
+  `--station` to rerun with, and skips frequency accuracy, drift, station
+  I/Q orientation and pilot comparisons (the run had reported a
+  "-135 Hz drift" measured on noise).
+- *Pipe paths are now compared to the file capture without a station*
+  (`compare_to_reference`: spectrum vs its mirror, plus the DC offset). On a
+  recreated unrepaired stream from this run it reads "different"; a swapped
+  one reads "mirrored".
+- The tool's final partial-second throughput line (e.g. "20.4 MB/s" at
+  2 Msps) is no longer listed as a rate.
+
+**Second run, on 95.1 MHz (same host; hackrfpy 1.3.0).**
+- *Every capture path agrees on a real station.* At 2, 8 and 10 Msps,
+  3 s each: pilot +44 to +50 dB on all paths, pilot phase rms 0.008-0.012
+  rad, I/Q correct by +34 to +36 dB, and both pipe paths match the file
+  capture (spectrum corr 0.98-0.99, mirror -0.20 to +0.02) after hackrfpy
+  removed 50-290 KB of inserted bytes.
+- *Frequency:* LO +5.54 ppm, sample clock +6.58 ppm (carrier offset
+  -527 Hz). They agree within 1.04 ppm, as one crystal should. Drift over
+  the session +43.9 Hz (-0.46 ppm) as the board warmed.
+- *20 Msps loses samples on this host* (144 overruns this time, 563 before);
+  the pilot phase rms rose from 0.01 to 1.6 rad on that capture, the first
+  real confirmation that the measure sees lost samples.
+- *`open_receiver()` showed one overrun at 8 and at 10 Msps* while its
+  samples matched the file capture. Its count covers the child's whole
+  life, including the gap between the last `read()` and `close()`, when
+  nothing reads the pipe. The capture-path check now reports such a count
+  as a warning when the samples read are clean, and as a failure otherwise.
+- *The reference recording is good:* `station_reference_2Msps.iq` (2 s,
+  native 2 Msps, station at -300 kHz) has a +46.3 dB pilot, 77/128 counts,
+  no clipping, and decodes in stereo (pilot +49.7 dB).
+- No quiet frequency was verified: the only candidate (113.11 MHz) was
+  above the band.
+
+**Fixed from the second run:**
+- Preflight scored sweep rows past the top of the band: hackrf_sweep
+  returns whole tuning steps (up to 128 MHz here), which put a 119.8 MHz
+  airband carrier among the FM candidates and a VOR channel up as "quiet".
+  The sweep is now cut to the requested span.
+- The quiet search verified one candidate and gave up; it now tries up to
+  three, each kept clear of those already rejected.
+- `--tune -250e3` in the FM and AM receivers' usage text fails: argparse
+  reads "-250e3" as a flag (plain "-1500" works). The examples now show
+  `--tune=-250e3`.
+
+**hackrfpy 1.3.1 (from the repo; not yet on PyPI).** Its suite passes (380,
+34 hardware skips), and sdr_dsp's hackrfpy-facing tests pass against it.
+Fed translated streams cut from this run's real bytes, 1.3.0 left those
+with 1-7 0x0A bytes corrupted (+1 to +7 bytes) and 1.3.1 restores all of
+them exactly. Published the same evening (tag V1.3.1; the PyPI wheel is
+identical to the tagged source); sdr_dsp now requires `hackrfpy>=1.3.1`,
+and so does `tools/hackrf_diagnostics.py`.
+
 ## 2026-12-17 — `tools/hackrf_diagnostics.py`: one session that measures the board
 
 A receive-only script that measures a HackRF One end to end and writes
@@ -610,7 +813,11 @@ Suite: 654 → 725 passed.
   pilot vs file +17.5 / +19.4 vs reference +20.6 / +26.5. All probes moved to a
   file-path helper (`sources/probe.py`); the corpus recordings always used the
   file path. Reported upstream. *(`tools/diagnose_rate.py` was missed and
-  still used `capture_array` until 2026-12-16.)*
+  still used `capture_array` until 2026-12-16.)* *(Corrected 2026-12-23: the
+  cause was not dropped samples. hackrf_transfer writes `-r -` through the
+  Windows C runtime's text mode, so every 0x0A byte became 0x0D 0x0A and I/Q
+  swapped from there on; how often depends on signal strength, not rate.
+  Found and repaired in hackrfpy 1.3.0.)*
 
 **New capability:**
 - `capture_health` (fixed), `fm_pilot_excess_db`, `search_gain`, `peak_counts`,

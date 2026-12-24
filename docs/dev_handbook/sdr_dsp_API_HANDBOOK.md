@@ -304,6 +304,9 @@ estimate: the running quantity the loop tracks (accumulated phase, or the
 lock:     per-sample boolean trace -- True where the error variance over a
           sliding window is below the lock threshold.
 locked:   summary -- True if the loop was locked over the final portion.
+          This means the correction SETTLED, not that a signal is there:
+          a narrow loop settles on noise too, so pair it with an energy
+          or SNR check before trusting the output.
 
 
 **Constructor:** `LoopDiagnostics(self, error: 'np.ndarray', estimate: 'np.ndarray', lock: 'np.ndarray', locked: 'bool' = False) -> None`
@@ -3159,6 +3162,9 @@ estimate: the running quantity the loop tracks (accumulated phase, or the
 lock:     per-sample boolean trace -- True where the error variance over a
           sliding window is below the lock threshold.
 locked:   summary -- True if the loop was locked over the final portion.
+          This means the correction SETTLED, not that a signal is there:
+          a narrow loop settles on noise too, so pair it with an energy
+          or SNR check before trusting the output.
 
 
 **Constructor:** `LoopDiagnostics(self, error: 'np.ndarray', estimate: 'np.ndarray', lock: 'np.ndarray', locked: 'bool' = False) -> None`
@@ -6124,7 +6130,10 @@ Returns a uint8 array with one entry per symbol period.
 Find (lna, vga, amp) for a usable HackRF capture. Returns a result dict.
 
 A thin wrapper over :func:`search_gain_model` with the HackRF gain model,
-kept for the ``probe(lna, vga, amp)`` callers. Args and semantics are
+kept for the ``probe(lna, vga, amp)`` callers. The model assumes SNR
+improves with amp and LNA gain but not VGA gain, which is right for the
+HackRF in principle; on real hardware it has been checked on FM stations
+at one location, not across bands or antennas. Args and semantics are
 unchanged from before the GainModel refactor:
 
     probe:     ``probe(lna, vga, amp) -> iq`` (a short normalized capture).
