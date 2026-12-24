@@ -224,3 +224,4 @@ __marimo__/
 # reports are tiny, are what FileSource needs to interpret a downloaded .iq,
 # and stay in git.
 sdr_dsp/sample_data/hackrf_one/*.iq
+sdr_dsp/diagnostics/
