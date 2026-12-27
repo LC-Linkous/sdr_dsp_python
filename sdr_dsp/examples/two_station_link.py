@@ -54,7 +54,8 @@ def build_transport(snr_db, drop_first=False):
         # then sample symbol CENTERS with the phase estimated from the
         # transitions (arbitrary delay-safe), masking the phase estimate to
         # where there's actually signal.
-        raw = fsk_demod(iq, FS, threshold_hz="auto", smooth_samples=SPS // 2)
+        raw = fsk_demod(iq, FS, threshold_hz="auto", smooth_samples=SPS // 2,
+                        channel_bw_hz=2 * (50e3 + FS / SPS / 2))   # Carson
         env = np.abs(iq)[: len(raw)]
         active = env > 0.25 * env.max() if env.max() > 0 else None
         bits = sample_symbols(raw, SPS, active=active)

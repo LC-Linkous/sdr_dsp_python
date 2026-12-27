@@ -73,7 +73,8 @@ def _mod_fsk(bits):
 
 
 def _demod_fsk(iq):
-    raw = fsk_demod(iq, FS, threshold_hz="auto", smooth_samples=SPS // 2)
+    raw = fsk_demod(iq, FS, threshold_hz="auto", smooth_samples=SPS // 2,
+                    channel_bw_hz=2 * (DEVIATION_HZ + FS / SPS / 2))   # Carson
     env = np.abs(iq)[:len(raw)]
     active = env > 0.25 * env.max() if env.max() > 0 else None
     return sample_symbols(raw, SPS, active=active)

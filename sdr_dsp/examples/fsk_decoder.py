@@ -20,7 +20,7 @@ import sys
 
 import numpy as np
 
-from sdr_dsp.core import (fsk_demod, fsk_demod_nlevel, estimate_symbol_rate,
+from sdr_dsp.core import (fsk_demod, fsk_demod_nlevel, occupied_bandwidth, estimate_symbol_rate,
                           slice_to_symbols, instantaneous_frequency)
 
 def make_demo(fs, levels):
@@ -71,11 +71,17 @@ def main():
     # know the symbol rate yet, enough to kill per-sample transients without
     # blurring real transitions.
     smooth_win = 20
+    # Band-limit before the discriminator, or it sees the noise of the whole
+    # sample rate (~6 dB worse). The bandwidth isn't known for a capture, so
+    # measure it: 99 % occupied bandwidth plus a margin.
+    bw = min(0.95 * fs, 1.2 * occupied_bandwidth(iq, fs, 0.99))
+    print(f"[*] band-limiting to {bw/1e3:.0f} kHz before the discriminator")
 
     if args.levels == 2:
         # 'auto' threshold self-centers on a carrier offset (see fsk_demod);
         # harmless here where the tones straddle 0 and correct for real radios
-        bits = fsk_demod(iq, fs, threshold_hz="auto", smooth_samples=smooth_win)
+        bits = fsk_demod(iq, fs, threshold_hz="auto", smooth_samples=smooth_win,
+                         channel_bw_hz=bw)
         spb, rate = estimate_symbol_rate(bits, fs, min_run=3)
         syms = slice_to_symbols(bits, spb) if spb > 0 else bits
     else:
@@ -87,12 +93,12 @@ def main():
         spb = args.spb if args.spb else 200.0
         rate = fs / spb
         # Demodulate N-level with the LIBRARY: smooth_samples pre-smooths the
-        # instantaneous frequency (percentile band centers are then computed
-        # from the smoothed signal too), exactly what the 2-level path gets
+        # instantaneous frequency (the automatic band centers are then found
+        # in the smoothed signal too), exactly what the 2-level path gets
         # from fsk_demod. Read each symbol's level at its CENTER; boundary
         # samples straddle bands and misclassify.
         persample = fsk_demod_nlevel(iq, fs, n_levels=args.levels,
-                                     smooth_samples=smooth_win)
+                                     smooth_samples=smooth_win, channel_bw_hz=bw)
         # the discriminator returns one sample fewer than its input, so
         # count symbols from the input length; otherwise the last symbol
         # is lost to a one-sample shortfall
