@@ -21,8 +21,9 @@ TXSink (examples/hackrf_sink.py); only the antenna is missing offline.
   The safest bench setup is WIRED: TX -> coax -> attenuator -> RX, which
   exercises the full system without radiating. Do not connect an antenna and
   transmit unless you know the band is permitted and you are licensed where
-  required. The HackRF TXSink is guarded (armed=False) and its device call is
-  left unimplemented on purpose, so nothing here can radiate by accident.
+  required. This script never arms the HackRF TXSink (armed=False), so
+  nothing here can radiate: --sink hackrf stops at the arming guard.
+  examples/cw_beacon.py and examples/ble_beacon.py are the ones that key up.
 
 Library deps only (numpy). No hardware for the default run.
 

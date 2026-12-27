@@ -287,7 +287,7 @@ One row per radio, updated as each is added. "Modularity guard" = the file-first
 
 | SDR | Vendor lib | Native fmt | RX | TX | Adapter file | Modularity guard | Live verified | Notes |
 |-----|-----------|-----------|----|----|--------------|------------------|---------------|-------|
-| HackRF One | hackrfpy | ci8 | ✅ | ✅ (armed=True to key) | `examples/hackrf_capture.py`, `hackrf_sink.py`, `hackrf_probe.py` | ✅ | ✅ RX (FM by ear); TX pending the beacon tests | reference adapter; TX through hackrfpy's set_mode("tx") + transmit() |
+| HackRF One | hackrfpy | ci8 | ✅ | ✅ (armed=True to key) | `examples/hackrf_capture.py`, `hackrf_sink.py`, `hackrf_probe.py` | ✅ | ✅ RX (FM by ear); ✅ TX (Morse ID on a handheld, BLE on a phone) | reference adapter; TX through hackrfpy's set_mode("tx") + transmit() |
 | _(template)_ | _(fake cu8)_ | cu8 | ✅ | ⚠️ guarded | `examples/sdr_adapter_template.py` | ✅ | n/a (no hardware) | self-demo proves the seam; copy this |
 | _RTL-SDR_ | _pyrtlsdr_ | _cu8_ | _—_ | _n/a (RX-only)_ | _—_ | _—_ | _—_ | _example next target; copy the template_ |
 

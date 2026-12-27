@@ -55,8 +55,28 @@ The transmit path had never been keyed: `HackRFSink.transmit()` stopped at
     AdvData lengths); the parser is now bounded.
 - Both beacons dry-run in CI (`test_examples_run`) and refuse an unbounded
   run.
-- **Still to do:** the on-air results. They go in this log once the Morse
-  ID has been heard on a handheld and the advertisement seen on a phone.
+- **On-air results** (later the same day):
+  - `cw_beacon.py --call KY4ZR --transmit` was heard on a 2 m FM handheld,
+    with good audio; the WAV from the dry run sounds the same.
+  - `ble_beacon.py --name KY4ZR --transmit` was seen by a phone's scanner
+    with every advertised field intact. The phone checks CRC-24 and the
+    whitening, so the packet arrived bit-exact.
+  - That is the transmit path's first on-air confirmation, through two
+    independent receivers.
+- **Ctrl-C took 30 s or more to stop either beacon (Windows).** hackrfpy runs
+  a time-bounded transmit as `proc.communicate(timeout=max_duration)` with
+  `hackrf_transfer` in its own process group, and on Windows that wait does
+  not see Ctrl-C until the timeout expires: 30 s and 60 s were the two
+  defaults. `HackRFSink` now asks hackrfpy for its open-ended handle and
+  bounds the loop itself, sleeping in 0.1 s steps (`time.sleep` is
+  interruptible on every OS). The handle is stopped on the deadline, on
+  Ctrl-C or on any error, and the interrupt is re-raised; the beacons then
+  print "stopped" and exit 130. The handle also brings hackrfpy's OS
+  dead-man and exit hook. hackrfpy's warning about an open-ended repeat is
+  filtered for that one call only.
+  - On Linux, a real child process stopped 0.30 s after a SIGINT.
+  - The root cause is in hackrfpy's timed mode and is worth fixing there
+    too, so any hackrfpy caller gets a prompt Ctrl-C.
 
 ## 2026-12-27 — Pre-1.0 audit: duplicated code, redundant tests; version 1.0.0
 
@@ -129,6 +149,7 @@ along with the file.
 `sdr_dsp` and its subpackages) and the semver promise. The "pre-1.0" wording
 is gone from the READMEs and CONTRIBUTING. The PyPI classifier stays
 "4 - Beta": the transmit path has still not been run over a real channel.
+(It has since: see the transmit entry above.)
 
 ## 2026-12-27 — Repository README: usage examples and figures
 

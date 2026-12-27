@@ -18,9 +18,11 @@ version numbers were development checkpoints and were never published.
 
 **Status.** The API is stable (see above). FM reception is validated against real over-the-air
 captures. Every other scheme is verified against synthetic signals and the
-channel simulator only. The transmit path and the link protocol are complete
-in software and tested in loopback; they have not been run over a real
-channel. See `docs/MODULATIONS.md` for what "supported" means per scheme.
+channel simulator only. The transmit path is verified on air with a HackRF
+One: a Morse ID (MCW on 2 m FM) heard on a handheld, and a BLE advertisement
+(GFSK, CRC-24) decoded by a phone. The library's own framing and the link
+protocol are tested in loopback; they have not been run over a real channel.
+See `docs/MODULATIONS.md` for what "supported" means per scheme.
 
 What is in it:
 
@@ -32,8 +34,9 @@ What is in it:
   "Measured against theory").
 - **Transmit.** A modulator for every digital demod (OOK, M-ASK, 2-FSK,
   M-FSK, GFSK, MSK, BPSK, DBPSK, QPSK, DQPSK, 8-PSK, 16-QAM) with
-  root-raised-cosine or Gaussian pulse shaping, a `TXSink` protocol for
-  device adapters, and a `LoopbackSink` for closed-loop software tests.
+  root-raised-cosine or Gaussian pulse shaping; FM, AM and SSB modulation;
+  `cw_encode` (Morse keying, the inverse of `cw_decode`); a `TXSink` protocol
+  for device adapters, and a `LoopbackSink` for closed-loop software tests.
 - **Core DSP.** FIR design (lowpass, highpass, bandpass, bandstop) and
   application; IIR design (Butterworth, Chebyshev I/II, elliptic, Bessel) as
   second-order sections, causal and zero-phase; a complex single-frequency
@@ -60,7 +63,9 @@ What is in it:
 - **Gain search.** A device-agnostic `GainModel` and search routine, with
   models for the HackRF One and RTL-SDR.
 - **Examples.** Runnable scripts for each of the above (`docs/EXAMPLES.md`),
-  including HackRF One capture, transmit and probe adapters. Device adapters
+  including HackRF One capture, transmit and probe adapters, and two
+  transmit tests: a Morse ID beacon for an FM handheld (`cw_beacon.py`) and a
+  BLE advertisement a phone can see (`ble_beacon.py`). Device adapters
   live in the examples, not in the library: the core depends on numpy and
   scipy only.
 

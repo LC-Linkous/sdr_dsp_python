@@ -313,3 +313,37 @@ def test_gfsk_frequency_pulse_is_centred_on_its_bit():
     # inst[166 - j] == inst[167 + j]
     j = np.arange(40)
     assert np.allclose(inst[166 - j], inst[167 + j], atol=1e-5)   # float32 floor ~1e-6
+
+
+def test_cw_encode_uses_standard_morse_timing():
+    from sdr_dsp import cw_encode
+    assert cw_encode("E", 1).tolist() == [1]
+    assert cw_encode("A", 1).tolist() == [1, 0, 1, 1, 1]          # dit, gap, dah
+    assert cw_encode("EE", 1).tolist() == [1, 0, 0, 0, 1]         # character gap 3
+    assert cw_encode("E E", 1).tolist() == [1] + [0] * 7 + [1]    # word gap 7
+    # PARIS is the 50-unit standard word: 43 units plus the 7-unit word gap
+    assert cw_encode("PARIS", 1).size == 43
+    assert cw_encode("PARIS PARIS", 1).size == 43 + 7 + 43
+    k = cw_encode("A", 4)
+    assert k.dtype == np.uint8 and k.tolist() == [1] * 4 + [0] * 4 + [1] * 12
+
+
+def test_cw_encode_round_trips_every_character_through_cw_decode():
+    from sdr_dsp import cw_decode, cw_encode
+    from sdr_dsp.core.demod.analog import _MORSE
+    chars = "".join(sorted(_MORSE.values()))
+    text = " ".join(chars[i:i + 5] for i in range(0, len(chars), 5))
+    assert cw_decode(cw_encode(text, 6), 6) == text
+    # case and runs of whitespace are normalized
+    assert cw_decode(cw_encode("  de  ky4zr\n", 6), 6) == "DE KY4ZR"
+
+
+def test_cw_encode_rejects_what_it_cannot_send():
+    from sdr_dsp import cw_encode
+    with pytest.raises(ValueError, match="'#'"):
+        cw_encode("KY4ZR #1", 4)
+    with pytest.raises(ValueError, match="samples_per_symbol"):
+        cw_encode("E", 0)
+    with pytest.raises(TypeError, match="text"):
+        cw_encode(b"E", 4)
+    assert cw_encode("", 4).size == 0 and cw_encode("   ", 4).size == 0

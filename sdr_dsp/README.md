@@ -20,7 +20,7 @@ the edges. Developed and tested against a **HackRF One** (through
 [hackrfpy](https://pypi.org/project/hackrfpy/)), but the core processes IQ
 from any source.
 
-Source, issues, documentation and the 48 example scripts:
+Source, issues, documentation and the 50 example scripts:
 [github.com/LC-Linkous/sdr_dsp_python](https://github.com/LC-Linkous/sdr_dsp_python).
 
 ## Install
@@ -265,8 +265,10 @@ The public API follows semantic versioning from 1.0.0 (the
 says what counts as public). The receive path is
 complete and tested in software, and every digital demodulator is held to
 its theoretical bit error rate. FM is the only scheme validated on a real
-over-the-air capture; the transmit path and the ARQ link close the loop in
-loopback but have not yet been characterized on a wired bench. The
+over-the-air capture. The transmit path is verified on air (a Morse ID heard
+on an FM handheld, a BLE advertisement decoded by a phone); the ARQ link
+closes the loop in loopback but has not yet been characterized on a wired
+bench. The
 [repository README](https://github.com/LC-Linkous/sdr_dsp_python#status) has
 the details.
 

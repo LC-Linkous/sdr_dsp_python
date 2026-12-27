@@ -138,6 +138,9 @@ CASES = {
     "packet_loopback.py": lambda c: [],
     "two_station_link.py": lambda c: [],
     "transmit_examples.py": lambda c: [],
+    "cw_beacon.py": lambda c: ["--call", "N0CALL", "--wpm", "40",
+                               "--out", str(c["dir"] / "cw")],      # dry run
+    "ble_beacon.py": lambda c: ["--name", "SDR-DSP"],              # dry run
     # runnable without a radio, though written for one
     "fm_band_explorer.py": lambda c: ["--simulate"],   # headless under Agg
     "sdr_adapter_template.py": lambda c: [],           # demo() on a fake device

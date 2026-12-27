@@ -268,7 +268,7 @@ print(int(((received > 0) != coded).sum()), "channel errors ->",
 
 ### Runnable Examples
 
-There are 48 scripts in [`sdr_dsp/examples/`](sdr_dsp/examples), catalogued in
+There are 50 scripts in [`sdr_dsp/examples/`](sdr_dsp/examples), catalogued in
 [`docs/EXAMPLES.md`](docs/EXAMPLES.md) with what each one needs. A few to
 start with:
 
@@ -279,6 +279,7 @@ start with:
 | `spectrum_analyzer.py` | spectrum and waterfall of a capture | `plotting` (optional) |
 | `two_station_link.py` | two stations exchanging acknowledged frames, with a retransmit | library only |
 | `live_fm_listen.py` | listen to a station live from a HackRF | `audio`, `examples-hackrf`, a HackRF |
+| `cw_beacon.py` / `ble_beacon.py` | transmit tests: a Morse ID an FM handheld hears, a BLE advertisement a phone lists | library only for the dry run; `examples-hackrf` and a HackRF to transmit |
 
 ## Sample Data
 
@@ -307,7 +308,9 @@ through coherent digital (PSK/QAM) and spread spectrum (DSSS/FHSS). FM is the
 only scheme validated on a real over-the-air capture. The digital schemes are
 validated in software: each is held to its theoretical bit error rate, and the
 full receive chain is tested through the channel simulator. The transmit path
-and the ARQ link protocol are complete in software and close the loop in
+is verified on air with a HackRF One: `examples/cw_beacon.py` (a Morse ID,
+heard on an FM handheld) and `examples/ble_beacon.py` (a BLE advertisement a
+phone decodes, CRC and all). The ARQ link protocol closes the loop in
 loopback, but the wired one-way bench tests that would characterize fractional
 delay, drift, and gain staging have not been run yet.
 

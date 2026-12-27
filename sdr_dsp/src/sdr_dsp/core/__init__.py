@@ -48,7 +48,7 @@ from .filters import (
 from .resample import resample_poly, decimate, interpolate
 from .spectral import get_window, psd, spectrogram
 from .mixing import frequency_shift, tune_to_baseband, remove_dc
-from .modulate import (fm_modulate, am_modulate, ssb_modulate,
+from .modulate import (fm_modulate, am_modulate, ssb_modulate, cw_encode,
                        ook_modulate, fsk_modulate, bpsk_modulate,
                        qpsk_modulate, rrc_taps, upsample, pulse_shape)
 from .channel import apply_channel, add_noise, add_cfo, add_delay
@@ -124,7 +124,7 @@ __all__ = [
     "estimate_iq_imbalance", "iq_image_ratio", "estimate_cfo_ppm",
     "estimate_phase_noise_variance", "decide_symbols", "error_vector",
     "evm_stats", "EVM_FEATURE_NAMES", "fingerprint_vector", "FEATURE_NAMES",
-    "fm_modulate", "am_modulate", "ssb_modulate",
+    "fm_modulate", "am_modulate", "ssb_modulate", "cw_encode",
     "ook_modulate", "fsk_modulate", "bpsk_modulate", "qpsk_modulate",
     "rrc_taps", "upsample", "pulse_shape", "snr_db", "occupied_bandwidth", "capture_health",
     "HEALTH_VERDICTS",

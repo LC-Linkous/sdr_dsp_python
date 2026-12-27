@@ -102,26 +102,122 @@ def test_hackrf_sink_guard_prevents_accidental_tx():
     assert isinstance(sink, TXSink)
     with pytest.raises(RuntimeError):
         sink.transmit(np.ones(10, dtype=np.complex64))   # refuses when unarmed
+# -- the armed TX path, against a fake hackrfpy device ------------------------
+
+class _FakeHandle:
+    """Stands in for hackrfpy's transmit handle (a running hackrf_transfer)."""
+    def __init__(self, alive_for=None):
+        self.alive_for = alive_for          # polls before it exits by itself
+        self.polls = 0
+        self.stopped = False
+
+    def is_alive(self):
+        self.polls += 1
+        return self.alive_for is None or self.polls <= self.alive_for
+
+    def stop(self):
+        self.stopped = True
+        return (b"", b"", 0)
 
 
-# -- the TX adapter's contract until the bench phase enables it --------------
+class _FakeHackRF:
+    """Records what HackRFSink asks hackrfpy to do; transmits nothing."""
+    def __init__(self, handle=None):
+        self.calls = []
+        self.handle = handle or _FakeHandle()
 
-def test_armed_hackrf_sink_refuses_to_pretend():
-    # HackRFSink.transmit() is a guarded STUB: unarmed it raises RuntimeError
-    # (above); armed, it must raise NotImplementedError rather than return as
-    # if something had gone out. The real device call is enabled on the bench,
-    # with an attenuated/wired setup, and this test is then replaced by a
-    # hardware-marked one that keys the radio. (An unconditional pytest.skip
-    # used to sit here, which tested nothing.)
+    def set_mode(self, mode):
+        self.calls.append(("set_mode", mode))
+
+    def transmit(self, freq, sample_rate, path, **kw):
+        with open(path, "rb") as f:
+            self.calls.append(("transmit", freq, sample_rate, f.read(), kw))
+        if kw.get("repeat"):                # hackrfpy: open-ended -> a handle
+            import logging
+            log = logging.getLogger("hackrfpy")
+            log.warning("[!] open-ended repeat transmit with no max_duration; "
+                        "caller must .stop() the returned handle.")
+            log.warning("[!] some other hackrfpy warning")
+            return self.handle
+        return (b"", b"", 0)
+
+
+def _armed_sink(handle=None, **kw):
     import sys
     from pathlib import Path
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "examples"))
     import hackrf_sink
-    sink = hackrf_sink.HackRFSink(FS, 433.92e6, armed=True)
-    sink._dev = object()                       # do not touch a real device
-    sink._open = lambda: None
-    with pytest.raises(NotImplementedError, match="bench"):
-        sink.transmit(np.ones(10, dtype=np.complex64))
+    sink = hackrf_sink.HackRFSink(FS, 145.55e6, armed=True, **kw)
+    sink._dev = _FakeHackRF(handle)
+    return sink, hackrf_sink
+
+
+def test_armed_hackrf_sink_switches_to_tx_and_sends_the_encoded_buffer():
+    hackrfpy = pytest.importorskip("hackrfpy")
+    iq = (0.5 * np.exp(2j * np.pi * np.arange(64) / 16)).astype(np.complex64)
+    sink, _ = _armed_sink(tx_gain=12)
+    assert sink.transmit(iq) == (b"", b"", 0)
+    (mode, (op, freq, rate, data, kw)) = sink._dev.calls
+    assert mode == ("set_mode", "tx")               # hackrfpy's arming step
+    assert (op, freq, rate) == ("transmit", 145.55e6, FS)
+    assert data == hackrfpy.encode_iq(iq)            # the samples, int8 interleaved
+    assert kw == {"txvga": 12, "amp": False, "num_samples": 64}
+
+
+def test_armed_hackrf_sink_loops_only_with_a_time_limit_and_enforces_it(monkeypatch):
+    pytest.importorskip("hackrfpy")
+    sink, mod = _armed_sink()
+    with pytest.raises(ValueError, match="max_duration"):
+        sink.transmit(np.ones(8, np.complex64) * 0.5, repeat=True)
+    assert sink._dev.calls == []                     # refused before the device
+    monkeypatch.setattr(mod, "POLL_S", 0.001)
+    assert sink.transmit(np.ones(8, np.complex64) * 0.5, repeat=True,
+                         max_duration=0.05) == (b"", b"", 0)
+    kw = sink._dev.calls[-1][-1]
+    assert kw == {"txvga": 20, "amp": False, "repeat": True}   # a handle, bounded here
+    assert sink._dev.handle.stopped and sink._dev.handle.polls > 5
+
+
+def test_ctrl_c_stops_a_looping_transmit_at_once_and_is_re_raised(monkeypatch):
+    pytest.importorskip("hackrfpy")
+    sink, mod = _armed_sink()
+
+    def ctrl_c(_):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(mod.time, "sleep", ctrl_c)   # Ctrl-C during the first wait
+    with pytest.raises(KeyboardInterrupt):
+        sink.transmit(np.ones(8, np.complex64) * 0.5, repeat=True, max_duration=600)
+    assert sink._dev.handle.stopped                   # the transmitter is off
+
+
+def test_a_loop_that_ends_by_itself_is_still_stopped_and_reaped(monkeypatch):
+    pytest.importorskip("hackrfpy")
+    sink, mod = _armed_sink(handle=_FakeHandle(alive_for=3))
+    monkeypatch.setattr(mod, "POLL_S", 0.001)
+    sink.transmit(np.ones(8, np.complex64) * 0.5, repeat=True, max_duration=600)
+    assert sink._dev.handle.polls == 4 and sink._dev.handle.stopped
+
+
+def test_only_hackrfpys_open_ended_warning_is_silenced(monkeypatch, caplog):
+    pytest.importorskip("hackrfpy")
+    import logging
+    sink, mod = _armed_sink(handle=_FakeHandle(alive_for=0))
+    with caplog.at_level(logging.WARNING, logger="hackrfpy"):
+        sink.transmit(np.ones(8, np.complex64) * 0.5, repeat=True, max_duration=1)
+        logging.getLogger("hackrfpy").warning("[!] open-ended repeat transmit, later")
+    messages = [r.getMessage() for r in caplog.records]
+    assert messages == ["[!] some other hackrfpy warning",
+                        "[!] open-ended repeat transmit, later"]   # filter removed after
+
+
+def test_armed_hackrf_sink_refuses_iq_beyond_full_scale_and_empty_buffers():
+    pytest.importorskip("hackrfpy")
+    sink, _ = _armed_sink()
+    with pytest.raises(ValueError, match="unit circle"):
+        sink.transmit(np.full(8, 1.5, np.complex64))
+    with pytest.raises(ValueError, match="empty"):
+        sink.transmit(np.zeros(0, np.complex64))
+    assert sink._dev.calls == []
 
 
 def test_loopback_sink_repr():

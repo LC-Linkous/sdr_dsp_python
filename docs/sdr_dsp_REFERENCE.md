@@ -696,18 +696,23 @@ bench checklist. The exception, as of September 2026, is the **FM receive
 chain**, which is now validated against real ear-verified captures (see §14 and
 the LOG): capture → channel filter → FM demod → audio is confirmed on-air, and
 the capture-quality metrics (`capture_health`, the 19 kHz pilot check) are
-calibrated against real captures, not just synthesis. The digital demods, the
-transmit path, and everything protocol-level remain software-only.
+calibrated against real captures, not just synthesis. The **transmit path**
+passed its first on-air checks in December 2026 (below). The digital demods
+and everything protocol-level remain software-only.
 
 **Transmit path:**
-- [ ] The `transmit()` device call in `HackRFSink` (implemented through
-  hackrfpy, behind `armed=True`) — does the device radiate the IQ correctly?
-  First check: `examples/cw_beacon.py` (Morse ID on 2 m FM, heard on a
-  handheld) and `examples/ble_beacon.py` (an advertisement a phone lists).
-- [ ] IQ format conversion (complex64 → the device's TX sample format) and
-  scaling/gain staging.
-- [ ] That a transmitted, framed packet is recoverable by a separate receiver
-  with a good CRC (the wired one-way test).
+- [x] The `transmit()` device call in `HackRFSink` (through hackrfpy, behind
+  `armed=True`) radiates the IQ correctly (2026-12-27):
+  `examples/cw_beacon.py` was heard on a 2 m FM handheld with good audio,
+  and the advertisement from `examples/ble_beacon.py` was decoded by a phone
+  with every field intact.
+- [x] IQ format conversion (complex64 → int8 interleaved via
+  `hackrfpy.encode_iq`): a phone accepting the BLE packet means its CRC-24
+  checked, so every bit survived the conversion. Gain staging is still
+  uncharacterized: both tests ran at low TX gain, a few metres away.
+- [ ] That a packet built with the library's own framing (`build_frame`,
+  CRC-16) is recoverable by a separate receiver (the wired one-way test).
+  The BLE test shows the same property for a standard packet format.
 
 **Timing (the biggest unknowns):**
 - [ ] Half-duplex TX→RX turnaround time on each device.

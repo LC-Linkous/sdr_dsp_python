@@ -74,3 +74,42 @@ def ssb_modulate(message: Any, sideband: str = "usb") -> np.ndarray:
     if sideband == "lsb":
         iq = np.conj(iq)
     return iq.astype(np.complex64)
+
+
+def cw_encode(text: str, samples_per_symbol: int) -> np.ndarray:
+    """Key a text message as Morse (CW): the on/off stream. Inverse of cw_decode.
+
+    Standard (PARIS) timing, in units of one dit: dit 1 on, dah 3 on, 1 off
+    inside a character, 3 off between characters, 7 off between words. The
+    result is a uint8 0/1 array with samples_per_symbol samples per unit,
+    starting with the first dit or dah and ending with the last; add silence
+    around it as needed. Speed: a dit of 1.2 / wpm seconds is wpm words per
+    minute, so samples_per_symbol = sample_rate * 1.2 / wpm.
+
+    To transmit: multiply a carrier by it (CW, for an SSB/CW receiver), or
+    multiply an audio tone by it and fm_modulate that (MCW, which an FM
+    receiver hears as a keyed tone).
+
+    text: letters, digits and the punctuation cw_decode knows (. , ? / ! + =),
+          case-insensitive; any run of whitespace is one word gap. Anything
+          else raises ValueError naming the character.
+    """
+    from ..demod.analog import _MORSE
+    spb = _v.positive_int("samples_per_symbol", samples_per_symbol)
+    if not isinstance(text, str):
+        raise TypeError(f"text must be a str, got {type(text).__name__}")
+    code = {char: symbols for symbols, char in _MORSE.items()}
+    units: list[int] = []
+    for w, word in enumerate(text.upper().split()):
+        if w:
+            units += [0] * 7                       # word gap
+        for c, char in enumerate(word):
+            if char not in code:
+                raise ValueError(f"text has no Morse code for {char!r}")
+            if c:
+                units += [0] * 3                   # character gap
+            for s, mark in enumerate(code[char]):
+                if s:
+                    units += [0]                   # gap inside the character
+                units += [1] * (1 if mark == "." else 3)
+    return np.repeat(np.array(units, dtype=np.uint8), spb)
