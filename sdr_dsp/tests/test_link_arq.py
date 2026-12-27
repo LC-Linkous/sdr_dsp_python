@@ -18,6 +18,9 @@ from sdr_dsp.link import (ARQ, run_link, run_sim, replay, EventLog,
                                TYPE_ACK)
 from sdr_dsp.core import (build_frame, find_frames, apply_channel,
                           fsk_modulate, fsk_demod)
+from sdr_dsp.link.protocol import TYPE_DATA
+from sdr_dsp.link.protocol import pack_payload
+from helpers.signals import bytes_modulate
 
 
 # -- pure state machine -----------------------------------------------------
@@ -417,3 +420,64 @@ def test_run_sim_logs_ticks_and_collects_final_dones():
     A2.poll()                                        # the initial sends happen before the log
     produced = replay(log, A2, "A")
     assert sum(1 for i in produced if i[0] == "tx") == len(orig_tx) - 2
+
+
+def test_unpack_payload_rejects_short_input():
+    with pytest.raises(ValueError, match="too short"):
+        unpack_payload(b"\x01")
+    with pytest.raises(ValueError, match="too short"):
+        unpack_payload(b"")
+
+
+def test_arq_rejects_aliasing_seq_mod():
+    with pytest.raises(ValueError, match="seq_mod must be >= 2"):
+        ARQ(window_size=4, seq_mod=6)
+
+
+def test_arq_rejects_unknown_event_kind():
+    eng = ARQ()
+    with pytest.raises(ValueError, match="unknown event kind"):
+        eng.on_event(("bogus",))
+
+
+def test_arq_ignores_undecodable_rx_payload():
+    eng = ARQ()
+    eng.on_event(("rx", b"\x07", True))          # one byte: no header
+    assert eng.poll() == []                      # nothing emitted, no raise
+
+
+def test_arq_duplicate_detection_window_edge():
+    # A windowed receiver sees a seq that is neither expected nor one of the
+    # last `window_size` delivered: the duplicate check must say "no".
+    eng = ARQ(window_size=2, seq_mod=8)
+    assert eng._is_rx_duplicate(5) is False
+
+
+def test_event_log_records_undecodable_payload_as_unknown():
+    log = EventLog()
+    log.record(0, "A", "rx", payload=b"\x01")    # too short to unpack
+    rec = log.records[-1]
+    assert rec["type"] == "?" and rec["payload_hex"] == "01"
+    # a well-formed one decodes
+    log.record(1, "A", "rx", payload=pack_payload(TYPE_DATA, 3, b"hi"))
+    assert log.records[-1]["seq"] == 3 and log.records[-1]["payload_hex"] == "6869"
+
+
+def test_replay_feeds_ticks_to_the_engine():
+    log = EventLog()
+    log.record(0, "A", "tick")
+    log.record(1, "B", "tick")                   # other station: ignored
+    eng = ARQ(timeout_ticks=1)
+    eng.send(b"x")
+    eng.poll()                                   # consume the initial tx
+    produced = replay(log, eng, "A")
+    # one tick with timeout_ticks=1 triggers a retransmit intention
+    assert any(p[0] == "tx" for p in produced)
+
+
+def test_channel_transport_reports_loss_when_no_frame_is_found():
+    from sdr_dsp.link.drivers import make_channel_transport
+    transport = make_channel_transport(modulate=bytes_modulate,
+                                       demodulate=lambda iq: [],
+                                       channel=lambda iq: iq)
+    assert transport(pack_payload(TYPE_DATA, 0, b"x")) == (False, None)

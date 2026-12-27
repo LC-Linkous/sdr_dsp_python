@@ -102,8 +102,18 @@ def test_named_station_that_is_not_received_still_writes_a_report(tmp_path):
                      "--out", str(out)])
     rep = json.loads((out / "report.json").read_text())
     assert rc == 1
-    assert rep["checks"][-1]["status"] == "FAIL"
-    assert "not received" in rep["checks"][-1]["summary"]
+    c = rep["checks"][-1]
+    assert c["status"] == "FAIL"
+    assert "not received" in c["summary"]
+    # the failure says why: the measured pilot, and what the sweep did see
+    # (the simulated band has stations, so it names them instead of
+    # blaming the antenna)
+    assert c["data"]["station_hz"] == 101.1e6
+    assert c["data"]["band_peak_db"] - c["data"]["band_floor_db"] >= 10
+    assert c["data"]["strongest_hz"]
+    assert any(n.startswith("pilot ") for n in c["notes"])
+    assert any(n.startswith("strongest in the sweep") for n in c["notes"])
+    assert not any("antenna" in n for n in c["notes"])
 
 
 def test_a_receiver_spur_does_not_disqualify_a_quiet_frequency():
@@ -145,3 +155,17 @@ def test_drive_vga_reaches_a_usable_adc_level():
     for offset, start in ((0.0, 8), (-20.0, 8), (25.0, 40), (10.0, 0)):
         vga, row = bench.drive_vga(model(offset), start)
         assert 20 <= model(offset)(vga)["adc_counts"] <= 110, (offset, start, vga)
+
+
+def test_a_flat_band_sweep_points_at_the_antenna(tmp_path, monkeypatch):
+    """No stations anywhere in the sweep (the 2026-12-26 bench run: antenna
+    loose, or the board busy) is a different failure from one weak station,
+    and the report says so."""
+    def flat(h, lo, hi):
+        f = np.arange(lo, hi, 100e3)
+        return f, np.full(f.shape, -60.0) + 0.5 * np.sin(f / 1e6)
+    monkeypatch.setattr(bench.pf, "sweep_band", flat)
+    out = tmp_path / "bench"
+    assert bench.main(["--simulate", "--quick", "--station", "101.1e6", "--out", str(out)]) == 1
+    c = json.loads((out / "report.json").read_text())["checks"][-1]
+    assert any("check the antenna" in n for n in c["notes"])

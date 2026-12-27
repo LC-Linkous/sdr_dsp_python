@@ -13,6 +13,7 @@ import numpy as np
 from scipy import signal as _sig
 
 from .phase import instantaneous_frequency
+from ..util import analytic_signal
 from .._validate import positive
 from .. import _validate as _v
 
@@ -94,9 +95,7 @@ def ssb_demod(
         t = np.arange(n) / float(sample_rate)
         iq = iq * np.exp(2j * np.pi * float(bfo_hz) * t).astype(np.complex64)
 
-    sb = sideband.lower()
-    if sb not in ("usb", "lsb"):
-        raise ValueError("sideband must be 'usb' or 'lsb'")
+    sb = _v.one_of("sideband", sideband, ("usb", "lsb"))
 
     # select the sideband in the frequency domain: zero out the half we don't
     # want, then return the real part of the inverse transform.
@@ -162,30 +161,9 @@ def deemphasis(audio: Any, sample_rate: float, tau_us: float = 75.0) -> np.ndarr
         return audio
     b, a = deemphasis_coefficients(sample_rate, tau_us)
     # A one-pole IIR recursion cannot be vectorized in numpy without changing
-    # the math; this is the one place scipy applies a filter for us.
+    # the math, so scipy runs it (as it does every recursive filter here:
+    # iir_apply, StreamingIIR, the squelch's power smoothing).
     return _sig.lfilter(b, a, audio)
-
-
-def _analytic_phase(x: np.ndarray) -> np.ndarray:
-    """Instantaneous phase of a real signal via its analytic signal. OUR code.
-
-    The analytic signal is x + j*H(x) (H = Hilbert transform); its angle is
-    the instantaneous phase. We build it with the FFT the standard way --
-    zero the negative-frequency half, double the positive half -- rather than
-    call scipy, keeping the radio operation ours (numpy.fft only, house
-    style). Returns the unwrapped-free per-sample angle in radians.
-    """
-    n = len(x)
-    X = np.fft.fft(x)
-    h = np.zeros(n)
-    if n % 2 == 0:
-        h[0] = h[n // 2] = 1.0
-        h[1:n // 2] = 2.0
-    else:
-        h[0] = 1.0
-        h[1:(n + 1) // 2] = 2.0
-    analytic = np.fft.ifft(X * h)
-    return np.angle(analytic)
 
 
 def fm_stereo_decode(
@@ -273,7 +251,7 @@ def fm_stereo_decode(
     # 2wt - pi and -sin(2wt - pi) = sin(2wt): the standard's subcarrier phase.
     # (cos of the doubled phase is -cos(2wt), in quadrature with the
     # subcarrier, and recovers almost none of L-R from a real broadcast.)
-    ref38 = -np.sin(2.0 * _analytic_phase(pilot))    # unit-amp, phase-locked
+    ref38 = -np.sin(2.0 * np.angle(analytic_signal(pilot)))  # unit-amp, phase-locked
 
     lp = design_lowpass(sample_rate, audio_bw_hz, num_taps=audio_taps)
     sum_lr = fir_apply_centered(composite, lp)                # (L+R)

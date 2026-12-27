@@ -1,6 +1,6 @@
 [project]
 name = "sdr_dsp"
-version = "0.3.0"
+version = "1.0.0"
 description = "A device-agnostic digital signal processing library for software-defined radio IQ."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -98,7 +98,7 @@ markers = [
 python_version = "3.11"
 files = ["src/sdr_dsp"]
 # py.typed is shipped, so downstream type-checkers use our inline types.
-# Every function is annotated (0.3.0); the two disallow flags keep it that
+# Every function is annotated (since 0.3.0, the pre-release API review); the two disallow flags keep it that
 # way -- a new unannotated def fails the lint job.
 check_untyped_defs = true
 disallow_untyped_defs = true

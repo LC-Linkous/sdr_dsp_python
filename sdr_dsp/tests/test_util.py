@@ -1,8 +1,10 @@
 """Tests for util: dB conversion and explicit normalization."""
 
 import numpy as np
+import pytest
 
 from sdr_dsp.core import to_db, from_db, normalize
+import sdr_dsp as S
 
 
 def test_db_roundtrip_power():
@@ -58,3 +60,24 @@ def test_normalize_bad_mode():
     import pytest
     with pytest.raises(ValueError):
         normalize(np.ones(5, dtype=np.complex64), mode="bogus")
+
+
+@pytest.mark.parametrize("n", [1000, 1001, 2, 1])   # even, odd, and the edges
+def test_analytic_signal_matches_scipy_hilbert(n):
+    # one helper builds the analytic signal for fm_stereo_decode and
+    # ssb_modulate; scipy.signal.hilbert is the reference for both lengths
+    from scipy.signal import hilbert
+    from sdr_dsp.core.util import analytic_signal
+    x = np.random.default_rng(n).standard_normal(n) + 0.3     # with DC
+    assert np.allclose(analytic_signal(x), hilbert(x), atol=1e-12)
+    assert analytic_signal(np.zeros(0)).shape == (0,)
+
+
+def test_remove_dc_and_to_db_semantics():
+    x = (np.exp(np.random.default_rng(0).standard_normal(1000)) + 2j).astype(np.complex64)  # skewed
+    assert abs(np.mean(S.remove_dc(x))) < 1e-6                 # the mean, not the median
+    # magnitudes: a negative real and a complex value of |x| = 0.5
+    want = 20 * np.log10(0.5)
+    got = S.to_db(np.array([-0.5 + 0j, 0.5j]), power=False)
+    assert got == pytest.approx([want, want], abs=1e-6)
+    assert S.to_db(np.array([0.25j]), power=True) == pytest.approx([10 * np.log10(0.25)], abs=1e-6)

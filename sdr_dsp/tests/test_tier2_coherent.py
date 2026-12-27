@@ -7,22 +7,12 @@ import numpy as np
 
 from sdr_dsp.core import (qpsk_demod, psk8_demod, carrier_recovery,
                           symbol_sync)
+from sdr_dsp.core.demod.psk import dqpsk_demod
 
 
 # the demod's documented Gray mapping, used to build test signals
 _QPSK_MAP = {(0, 0): (1 + 1j), (0, 1): (-1 + 1j),
              (1, 1): (-1 - 1j), (1, 0): (1 - 1j)}
-
-
-def test_qpsk_roundtrip_clean():
-    rng = np.random.default_rng(1)
-    pairs = [(int(rng.integers(0, 2)), int(rng.integers(0, 2)))
-             for _ in range(200)]
-    syms = np.array([_QPSK_MAP[p] / np.sqrt(2) for p in pairs],
-                    dtype=np.complex64)
-    tx_bits = [b for p in pairs for b in p]
-    bits, _ = qpsk_demod(syms)
-    assert np.mean(np.array(bits) != np.array(tx_bits)) == 0.0
 
 
 def test_qpsk_gray_adjacent_one_bit():
@@ -49,20 +39,6 @@ def test_qpsk_gray_adjacent_one_bit():
 def test_qpsk_empty():
     bits, dec = qpsk_demod(np.zeros(0, dtype=np.complex64))
     assert len(bits) == 0 and len(dec) == 0
-
-
-def test_psk8_sector_recovery():
-    rng = np.random.default_rng(2)
-    sectors = rng.integers(0, 8, 150)
-    syms = np.exp(1j * (np.pi / 4 * sectors)).astype(np.complex64)
-    _, rec = psk8_demod(syms)
-    assert np.array_equal(rec, sectors)
-
-
-def test_psk8_three_bits_per_symbol():
-    syms = np.exp(1j * (np.pi / 4 * np.arange(8))).astype(np.complex64)
-    bits, _ = psk8_demod(syms)
-    assert len(bits) == 8 * 3
 
 
 def test_qpsk_end_to_end_through_recovery():
@@ -120,3 +96,19 @@ def test_psk8_bit_mapping_is_gray_and_sector_consistent():
     assert len(set(labels)) == 8
     for a, b in zip(labels, labels[1:] + labels[:1], strict=True):
         assert sum(x != y for x, y in zip(a, b, strict=True)) == 1, f"{a} -> {b}"
+
+
+EMPTY = np.zeros(0, dtype=np.complex64)
+
+
+def test_dqpsk_demod_needs_two_symbols():
+    bits, phases = dqpsk_demod(np.array([1 + 0j], dtype=np.complex64))
+    assert bits.size == 0 and phases.size == 0
+    bits, phases = dqpsk_demod(EMPTY)
+    assert bits.size == 0 and phases.size == 0
+
+
+def test_psk8_demod_empty_input():
+    bits, syms = psk8_demod(EMPTY)
+    assert bits.size == 0 and syms.size == 0
+    assert bits.dtype == np.uint8 and syms.dtype == np.uint8

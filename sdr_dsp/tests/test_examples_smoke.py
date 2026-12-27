@@ -26,6 +26,7 @@ import numpy as np
 import pytest
 
 from sdr_dsp.sinks import write_wav
+from helpers.scripts import load_script
 
 EXAMPLES = sorted((Path(__file__).resolve().parent.parent / "examples").glob("*.py"))
 
@@ -267,12 +268,7 @@ DEV_TOOL = Path(__file__).resolve().parent.parent / "tools" / "collect_dev_data.
 def _load_dev_tool():
     pytest.importorskip("hackrfpy",
                         reason="optional extra: uv sync --extra examples-hackrf")
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("_collect_dev_data", DEV_TOOL)
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules["_collect_dev_data"] = mod
-    spec.loader.exec_module(mod)
-    return mod
+    return load_script("tools/collect_dev_data.py")
 
 
 def test_dev_tool_exists():

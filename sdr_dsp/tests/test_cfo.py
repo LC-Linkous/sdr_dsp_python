@@ -22,6 +22,7 @@ import pytest
 
 from sdr_dsp import (add_cfo, correct_fm_cfo, estimate_fm_cfo, fm_demod,
                      fm_modulate)
+from helpers.signals import tone
 
 SAMPLE = (Path(__file__).resolve().parent.parent / "sample_data"
           / "fm_2Msps.iq")
@@ -171,3 +172,11 @@ def test_real_capture_has_stable_finite_cfo_and_corrects():
     h = iq.size // 2
     c1, c2 = estimate_fm_cfo(iq[:h], FS), estimate_fm_cfo(iq[h:], FS)
     assert abs(c1 - c2) < 150.0, f"halves disagree: {c1} vs {c2}"
+
+
+def test_estimate_fm_cfo_none_when_decimation_leaves_one_sample():
+    # Below the 4096-sample floor the function declines up front; at an
+    # absurd sample rate the channelizing decimation itself leaves fewer
+    # than two samples, which is the later guard.
+    assert estimate_fm_cfo(tone(1e3, 1_000_000.0, 3), 1_000_000.0) is None
+    assert estimate_fm_cfo(tone(1e3, 2.5e9, 4096), 2.5e9) is None

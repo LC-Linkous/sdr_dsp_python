@@ -6,6 +6,8 @@ import numpy as np
 
 from sdr_dsp.sinks import write_wav, write_iq
 from sdr_dsp.io import load_iq
+import sdr_dsp as S
+import pytest
 
 
 def test_write_wav_valid_file(tmp_path):
@@ -96,3 +98,8 @@ def test_write_wav_exact_full_scale_does_not_wrap(tmp_path):
     with wave.open(str(p)) as w:
         pcm = np.frombuffer(w.readframes(w.getnframes()), dtype="<i2")
     assert pcm[0] == 32767 and pcm[1] == -32767
+
+
+def test_write_wav_rejects_complex(tmp_path):
+    with pytest.raises(TypeError, match="real audio"):
+        S.sinks.write_wav(tmp_path / "x.wav", np.array([1 + 1j, 0.5j]), 8000)

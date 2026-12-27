@@ -41,10 +41,16 @@ uv run python examples/inspect_capture.py sample_data/fm_2Msps.iq
 ## Large raw captures (`hackrf_one/`)
 
 `hackrf_one/` is the home of the raw 8 Msps ci8 captures the sample above was
-imported from -- 103.7 MHz and 98.1 MHz, 5 s each, 80 MB each, byte-identical
-to hackrfpy's `tests/fm_reference/`. The `.iq` payloads are **not in git**
-(`.gitignore` excludes them); they are distributed as GitHub release assets.
-What IS in git is everything needed to use a downloaded copy:
+imported from -- 103.7 MHz and 98.1 MHz, 5 s each, 80 MB each. The `.iq`
+payloads are **not in this repository** (`.gitignore` excludes them). They
+are the same recordings hackrfpy keeps in its own repository, so they are
+downloaded from there rather than stored twice: hackrfpy's
+[`hackrfpy/tests/fm_reference/`](https://github.com/LC-Linkous/hackRF_python/tree/V1.3.0/hackrfpy/tests/fm_reference)
+at tag **V1.3.0** (commit `fe5c96f`). Binaries committed to git stay in every
+clone's history forever, even after they are deleted, so 160 MB here would
+make every clone of sdr_dsp 160 MB heavier for good; fetching on demand
+keeps the repository small. What IS in git is everything needed to use a
+downloaded copy:
 
 | file | what it is |
 |---|---|
@@ -61,8 +67,15 @@ uv run python examples/inspect_capture.py sample_data/hackrf_one/fm_98.1MHz_8Msp
 
 The script downloads each payload next to its sidecar and verifies it against
 the `sdr_dsp:sha256` in the sidecar; a mismatch is refused and nothing is
-installed. The release tag it pulls from is `DEFAULT_RELEASE` at the top of
-the script (`--release TAG` or `--base-url URL/` override it).
+installed. The sidecar hashes, not the tag, are what guarantee the bytes: if
+the files at the source ever changed, the download would be refused, not
+silently accepted. The hackrfpy tag it pulls from is `DEFAULT_REF` at the top
+of the script (`--ref TAG` picks another tag or commit; `--base-url URL/`
+points at any mirror, including a local `file://` directory).
+
+Without the script (a browser, or no Python yet), download the two `.iq`
+files from the hackrfpy link above into `sample_data/hackrf_one/`, then run
+`tools/fetch_sample_data.py --check` to confirm they match.
 
 Nothing in the examples or the default test run needs them; only
 `fm_2Msps.iq` is required.

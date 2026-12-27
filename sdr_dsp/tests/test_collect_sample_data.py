@@ -13,12 +13,11 @@ so these skip when it isn't installed.
 
 from __future__ import annotations
 
-import importlib.util
-import sys
 from pathlib import Path
 
 import numpy as np
 import pytest
+from helpers.scripts import load_script
 
 pytest.importorskip("hackrfpy",
                     reason="optional extra: uv sync --extra examples-hackrf")
@@ -26,16 +25,7 @@ pytest.importorskip("hackrfpy",
 EXAMPLE = Path(__file__).resolve().parent.parent / "examples" / "collect_sample_data.py"
 
 
-def _load_example():
-    spec = importlib.util.spec_from_file_location("_collect_sample_data",
-                                                  EXAMPLE)
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules["_collect_sample_data"] = mod
-    spec.loader.exec_module(mod)
-    return mod
-
-
-collect = _load_example()
+collect = load_script("examples/collect_sample_data.py")
 
 
 class FakeRadio:

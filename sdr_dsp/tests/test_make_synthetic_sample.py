@@ -6,31 +6,21 @@ receiver would and compare against the module's own stated parameters.
 """
 from __future__ import annotations
 
-import importlib.util
-from pathlib import Path
 
 import numpy as np
 
 from sdr_dsp.core import instantaneous_frequency
-
-TOOL = Path(__file__).resolve().parent.parent / "tools" / "make_synthetic_sample.py"
-
-
-def _load():
-    spec = importlib.util.spec_from_file_location("make_synthetic_sample", TOOL)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
+from helpers.scripts import load_script
 
 
 def test_preemphasis_has_unity_gain_at_dc():
-    tool = _load()
+    tool = load_script("tools/make_synthetic_sample.py")
     y = tool.preemphasize(np.ones(4000), tool.AUDIO_FS)
     assert abs(y[-1] - 1.0) < 1e-9
 
 
 def test_preemphasis_inverts_the_one_pole_deemphasis():
-    tool = _load()
+    tool = load_script("tools/make_synthetic_sample.py")
     from scipy.signal import lfilter
     fs = tool.AUDIO_FS
     x = np.random.default_rng(1).standard_normal(5000)
@@ -40,7 +30,7 @@ def test_preemphasis_inverts_the_one_pole_deemphasis():
 
 
 def test_pilot_and_deviation_match_the_stated_parameters():
-    tool = _load()
+    tool = load_script("tools/make_synthetic_sample.py")
     i8, n = tool.make_capture(0.25)
     iq = (i8[0::2].astype(np.float64) + 1j * i8[1::2]) / 128.0
     fs = tool.FS

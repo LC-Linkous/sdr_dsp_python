@@ -84,14 +84,6 @@ def test_export_tiers_are_the_documented_split():
     assert (top_names - submods) <= core_names
 
 
-def test_lazy_submodules_load_and_are_cached():
-    for name in ("io", "sinks", "stream", "link"):
-        mod = getattr(sdr_dsp, name)
-        assert inspect.ismodule(mod)
-        assert getattr(sdr_dsp, name) is mod            # cached after first use
-    assert sdr_dsp.Pipeline is sdr_dsp.stream.Pipeline
-
-
 def test_lazy_attribute_errors_are_real_attribute_errors():
     with pytest.raises(AttributeError):
         _ = sdr_dsp.no_such_thing
@@ -304,3 +296,17 @@ def test_argument_order_is_uniform_across_the_library():
         if any(n in _SIGNAL_NAMES for n in body[i + 1:]):
             problems.append(f"{qual}: signal after sample_rate")
     assert not problems, "argument-order rule broken:\n  " + "\n  ".join(problems)
+
+
+def test_top_level_lazy_subpackages_resolve_once():
+    import importlib
+    import sys
+    # Force the __getattr__ path even if an earlier import already cached it.
+    for name in ("io", "sinks", "stream", "link"):
+        sdr_dsp.__dict__.pop(name, None)
+        mod = getattr(sdr_dsp, name)
+        assert mod is sys.modules[f"sdr_dsp.{name}"]
+        assert mod is importlib.import_module(f"sdr_dsp.{name}")
+        assert name in sdr_dsp.__dict__                 # cached after first access
+    with pytest.raises(AttributeError):
+        _ = sdr_dsp.no_such_thing

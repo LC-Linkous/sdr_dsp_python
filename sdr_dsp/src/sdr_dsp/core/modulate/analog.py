@@ -11,6 +11,7 @@ from typing import Any
 
 import numpy as np
 from .. import _validate as _v
+from ..util import analytic_signal
 
 
 def fm_modulate(message: Any, sample_rate: float, deviation_hz: float) -> np.ndarray:
@@ -64,26 +65,11 @@ def ssb_modulate(message: Any, sideband: str = "usb") -> np.ndarray:
 
     Returns complex64 IQ -- the single-sideband analytic signal.
     """
-    if sideband not in ("usb", "lsb"):
-        raise ValueError("sideband must be 'usb' or 'lsb'")
+    _v.one_of("sideband", sideband, ("usb", "lsb"))
     m = np.asarray(message, dtype=np.float64)
-    n = len(m)
-    if n == 0:
+    if len(m) == 0:
         return np.zeros(0, dtype=np.complex64)
-    # analytic signal: zero the negative frequencies, double the positive ones.
-    # DC (and, for even n, the Nyquist bin) belong to NEITHER side and are
-    # kept at 1x -- the same weighting as scipy.signal.hilbert. Doubling DC
-    # too (an earlier version did) made the analytic signal of a constant
-    # message twice the message.
-    spec = np.fft.fft(m)
-    h = np.zeros(n)
-    h[0] = 1.0
-    if n % 2 == 0:
-        h[1:n // 2] = 2.0
-        h[n // 2] = 1.0
-    else:
-        h[1:(n + 1) // 2] = 2.0
-    analytic = np.fft.ifft(spec * h)
+    analytic = analytic_signal(m)
     iq = analytic.astype(np.complex64)
     if sideband == "lsb":
         iq = np.conj(iq)

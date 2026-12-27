@@ -833,6 +833,27 @@ def main(argv=None):
             what = ("no station found" if station is None
                     else f"{station / 1e6:.2f} MHz is not received")
             c["summary"] = f"{what}; pass --station with a strong local one"
+            # say WHY: what the station measured, and whether the sweep saw
+            # any stations at all (none at all points at the antenna)
+            p_db = np.asarray(power, dtype=float)              # sweep_band gives dB
+            floor, peak = float(np.median(p_db)), float(np.max(p_db))
+            cands = [(float(f), round(float(d), 1))
+                     for f, d in pf.find_stations(freqs, power)[:6]]
+            c["data"] = {"station_hz": station, "score": sc,
+                         "band_floor_db": round(floor, 1),
+                         "band_peak_db": round(peak, 1),
+                         "strongest_hz": [f for f, _ in cands]}
+            if sc is not None:
+                c["notes"].append(f"pilot {sc.get('pilot_db')} dB (needs {PILOT_OK_DB}) at "
+                                  f"LNA {sc.get('lna')} / VGA {sc.get('vga')} / "
+                                  f"amp {sc.get('amp')}")
+            if peak - floor < 10:
+                c["notes"].append(f"the band sweep shows no stations at all (strongest only "
+                                  f"{peak - floor:.1f} dB over the floor): check the antenna "
+                                  "connection and that nothing else has the board")
+            elif cands:
+                c["notes"].append("strongest in the sweep: " +
+                                  ", ".join(f"{f / 1e6:.1f} MHz" for f, _ in cands))
             rep["station_hz"] = station or 0.0
             done(c)
             raise _NoStation

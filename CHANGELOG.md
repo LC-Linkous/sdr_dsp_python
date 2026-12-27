@@ -1,19 +1,22 @@
 # Changelog
 
 User-facing changes to `sdr_dsp`, newest first. Versions follow
-[Semantic Versioning](https://semver.org/); while the major version is 0, a
-minor release may change the public API. Release dates are the dates of the
+[Semantic Versioning](https://semver.org/). The public API is every name
+exported in the `__all__` of `sdr_dsp` and of its subpackages (`core`,
+`stream`, `sources`, `sinks`, `io`, `link`): within a major version those
+keep their names, signatures and meaning. Underscore-prefixed modules and
+names, the example scripts and the tools are not part of it. Release dates are the dates of the
 `vX.Y.Z` git tags and the PyPI uploads.
 
 The engineering history behind these entries (what was tried, what was
 measured, why a design went the way it did) is in `docs/LOG.md`.
 
-## 0.3.0
+## 1.0.0
 
 First public release, and the first on PyPI (`pip install sdr-dsp`). Earlier
 version numbers were development checkpoints and were never published.
 
-**Status: Beta.** FM reception is validated against real over-the-air
+**Status.** The API is stable (see above). FM reception is validated against real over-the-air
 captures. Every other scheme is verified against synthetic signals and the
 channel simulator only. The transmit path and the link protocol are complete
 in software and tested in loopback; they have not been run over a real
@@ -85,6 +88,9 @@ Conventions worth knowing before you start:
   returning a plausible wrong answer.
 - The symbol-domain demodulators (PSK, QAM) return `DemodResult(bits, soft)`;
   pass `result.bits` to `find_frames`.
+- String options are lowercase and matched exactly (`sideband="usb"`,
+  `scaling="dbfs"`, `method="gardner"`); anything else raises `ValueError`
+  listing the valid choices.
 - Give `fsk_demod` / `fsk_demod_nlevel` the signal's bandwidth
   (`channel_bw_hz`, Carson's rule): without it the discriminator sees the
   noise of the whole sample rate and is ~6 dB worse.

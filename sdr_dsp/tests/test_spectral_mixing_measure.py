@@ -7,6 +7,11 @@ import pytest
 
 from sdr_dsp.core import spectral, mixing, measure
 from helpers.signals import tone, noise
+from sdr_dsp.core.spectral import spectrogram
+from sdr_dsp.core.measure import snr_db
+import sdr_dsp as S
+from sdr_dsp.core import remove_dc
+from helpers.signals import awgn
 
 
 def test_psd_peak_at_tone_frequency():
@@ -69,12 +74,14 @@ def test_snr_high_for_clean_tone():
     assert snr > 20      # clean tone -> high SNR
 
 
-def test_occupied_bandwidth_positive():
+def test_occupied_bandwidth_of_a_tone_and_of_band_limited_noise():
     fs = 1_000_000
-    # a band-limited noise-ish signal
-    x = tone(0, fs, 16384) + 0.1 * noise(16384, seed=5)
-    bw = measure.occupied_bandwidth(x, fs, fraction=0.99)
-    assert bw > 0
+    # a tone: the Hann window's main lobe, a few 977 Hz bins
+    assert measure.occupied_bandwidth(tone(0, fs, 16384), fs) < 4 * fs / 1024
+    # white noise through a 100 kHz lowpass: 99 % of it within +-100 kHz
+    from sdr_dsp import design_lowpass, fir_apply
+    x = fir_apply(noise(1 << 18, seed=5), design_lowpass(fs, 100e3, num_taps=255))
+    assert 185e3 < measure.occupied_bandwidth(x[1000:], fs) < 215e3
 
 
 def test_mixing_roundtrip_identity():
@@ -108,22 +115,6 @@ def test_psd_rejects_input_shorter_than_one_frame():
     assert len(freqs) == 64 and p.max() > -100
 
 
-def test_psd_parseval_scaling():
-    # the integrated PSD should relate to time-domain power. For a unit tone,
-    # total power is ~1; the PSD integrated over frequency (linear) should
-    # recover a comparable value to mean |x|^2.
-    fs = 1_000_000
-    x = tone(100_000, fs, 16384, amp=1.0)
-    time_power = float(np.mean(np.abs(x) ** 2))      # ~1.0
-    freqs, psd_db = spectral.psd(x, fs, nfft=1024, window="rect")
-    psd_lin = 10 ** (psd_db / 10.0)
-    df = freqs[1] - freqs[0]
-    integrated = float(np.sum(psd_lin) * df)          # integrate over Hz
-    # within a few dB -- windowing/scaling conventions vary, but same order
-    ratio = integrated / time_power
-    assert 0.3 < ratio < 3.0
-
-
 def test_spectrogram_time_alignment():
     # a burst that starts partway through should appear in the right time rows,
     # not at the start.
@@ -137,7 +128,7 @@ def test_spectrogram_time_alignment():
     row_energy = np.sum(10 ** (sxx / 10), axis=1)
     peak_row = int(np.argmax(row_energy))
     peak_time = times[peak_row]
-    assert peak_time > (start / fs) * 0.8   # roughly in the burst region
+    assert start / fs <= peak_time <= (start + 4096) / fs     # inside the burst
 
 
 def test_mixing_empty_and_single():
@@ -171,9 +162,9 @@ def test_psd_dbfs_full_scale_tone_reads_zero_at_any_nfft():
     x = np.exp(2j * np.pi * (fs / 1024 * 37) * t).astype(np.complex64)
     for nfft in (1024, 4096):
         _, p = spectral.psd(x, fs, nfft=nfft, scaling="dbfs")
-        assert p.max() == pytest.approx(0.0, abs=0.1)
+        assert p.max() == pytest.approx(0.0, abs=1e-5)
     _, p2 = spectral.psd(x, 2 * fs, nfft=1024, scaling="dbfs")
-    assert p2.max() == pytest.approx(0.0, abs=0.1)
+    assert p2.max() == pytest.approx(0.0, abs=1e-5)
     _, d1 = spectral.psd(x, fs, nfft=1024)
     _, d2 = spectral.psd(x, fs, nfft=1024, scaling="density")
     np.testing.assert_array_equal(d1, d2)
@@ -210,3 +201,73 @@ def test_occupied_bandwidth_is_position_independent_and_narrow_for_a_tone():
     assert 50e3 < at_dc < 200e3
     with pytest.raises(ValueError, match="fraction"):
         measure.occupied_bandwidth(tone, fs, fraction=1.5)
+
+
+FS = 1_000_000.0
+
+
+def test_spectrogram_nfft_larger_than_input_yields_no_frames():
+    f, t, sxx = spectrogram(tone(1e3, FS, 100), FS, nfft=256)
+    assert sxx.shape[0] == 0
+
+
+@pytest.mark.parametrize("band", [(-FS, FS), (2 * FS, 3 * FS)])
+def test_snr_db_rejects_band_covering_all_or_none(band):
+    with pytest.raises(ValueError, match="signal_band"):
+        snr_db(tone(1e3, FS, 4096), FS, band)
+
+
+# ----------------------------------------------------------- PSD and PLL
+def test_psd_hold_modes():
+    rng = np.random.default_rng(20)
+    fs, nfft = 1e6, 256
+    x = awgn(rng, nfft * 200, 1e-3)
+    x[nfft * 50: nfft * 51] += tone(200e3, fs, nfft, amp=0.5)      # one-frame burst
+    f, mean = S.psd(x, fs, nfft=nfft)
+    _, mx = S.psd(x, fs, nfft=nfft, average="max")
+    _, mn = S.psd(x, fs, nfft=nfft, average="min")
+    _, md = S.psd(x, fs, nfft=nfft, average="median")
+    k = np.argmin(np.abs(f - 200e3))
+    assert np.all(mx >= mean - 1e-9) and np.all(mn <= mean + 1e-9)
+    # the burst is in 1 of 200 frames and >> the noise: the mean dilutes it
+    # by 10*log10(200) = 23.0 dB, the peak hold not at all
+    assert mx[k] - mean[k] == pytest.approx(10 * np.log10(200), abs=0.2)
+    assert abs(md[k] - np.median(md)) < 3                        # the median ignores it
+    # a noise bin's power per frame is exponential (mean mu); the min of N
+    # is exponential with mean mu/N, median (mu/N)*ln 2. So across bins the
+    # median of mean - min is 10*log10(N) - 10*log10(ln 2) = 24.6 dB
+    noise_bins = np.abs(f - 200e3) > 20e3
+    assert np.median(mean[noise_bins] - mn[noise_bins]) == pytest.approx(
+        10 * np.log10(200) - 10 * np.log10(np.log(2)), abs=0.5)
+
+
+# --- mutation audit: spectrogram axes, squelch timing, small utilities ------
+def test_spectrogram_axes_and_hop():
+    """Frames start every nfft*(1 - overlap) samples; times[k] is the frame
+    centre (start + nfft/2) / fs; freqs carry center_freq."""
+    fs, nfft, n = 1e6, 256, 10_000
+    x = tone(100e3, fs, n)
+    f, t, sxx = S.spectrogram(x, fs, nfft=nfft, overlap=0.5, center_freq=915e6)
+    hop = nfft // 2
+    assert sxx.shape[0] == (n - nfft) // hop + 1 == len(t)
+    assert np.allclose(t, (np.arange(len(t)) * hop + nfft / 2) / fs)
+    assert f[np.argmax(sxx[0])] == pytest.approx(915e6 + 100e3, abs=fs / nfft)
+    assert f[0] == pytest.approx(915e6 - fs / 2)
+
+
+def test_remove_dc_empty():
+    out = remove_dc(np.array([], dtype=np.complex64))
+    assert len(out) == 0
+
+
+def test_remove_dc_preserves_ac():
+    # the AC (non-DC) content should be essentially unchanged
+    ac = (0.3 * np.exp(2j * np.pi * 0.05 * np.arange(1000))).astype(np.complex64)
+    x = ac + (0.5 + 0.2j)
+    out = remove_dc(x)
+    assert np.allclose(out, ac, atol=1e-4)
+
+
+def test_snr_db_is_minus_inf_without_a_signal():
+    noise_only = S.snr_db(noise(16384, seed=2), FS, (-1e3, 1e3))
+    assert noise_only < -20 or noise_only == float("-inf")

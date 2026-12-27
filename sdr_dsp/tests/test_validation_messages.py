@@ -12,7 +12,6 @@ from sdr_dsp.core import (nask_slice, fsk_demod_nlevel, dsss_despread, cw_decode
                           crc16, power_dbm, get_window, snr_db, AGC, edges)
 
 IQ = np.exp(2j * np.pi * 0.01 * np.arange(4096)).astype(np.complex64)
-TAPS = S.design_lowpass(1e6, 50e3, num_taps=31)
 
 CASES = [
     # (callable, exception, text that must appear in the message)

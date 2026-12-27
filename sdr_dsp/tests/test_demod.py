@@ -6,54 +6,12 @@ import numpy as np
 
 from sdr_dsp.core import demod
 from helpers.signals import fm_signal, ook_burst
-
-
-def test_fm_demod_recovers_message_frequency():
-    # FM-modulate a known 1 kHz message; the demod output should contain that
-    # tone as its dominant frequency.
-    fs = 200_000
-    msg_hz = 1000
-    iq, message = fm_signal(msg_hz, deviation_hz=10_000, sample_rate=fs,
-                            n=20_000)
-    out = demod.fm_demod(iq, deviation_hz=10_000, sample_rate=fs)
-    # find dominant frequency in the recovered audio
-    spec = np.abs(np.fft.rfft(out * np.hanning(len(out))))
-    freqs = np.fft.rfftfreq(len(out), 1.0 / fs)
-    peak = freqs[np.argmax(spec)]
-    assert abs(peak - msg_hz) < 50    # recovered tone near 1 kHz
+import pytest
+from sdr_dsp.core import deemphasis
 
 
 def test_fm_demod_short_input():
     assert len(demod.fm_demod(np.ones(1, dtype=np.complex64))) == 0
-
-
-def test_am_demod_envelope():
-    # amplitude-modulate: carrier scaled by a slow envelope; demod recovers it
-    fs = 100_000
-    n = 10_000
-    t = np.arange(n) / fs
-    env = 1.0 + 0.5 * np.cos(2 * np.pi * 500 * t)     # 500 Hz AM
-    iq = (env * np.exp(2j * np.pi * 0 * t)).astype(np.complex64)
-    out = demod.am_demod(iq, dc_block=True)
-    spec = np.abs(np.fft.rfft(out * np.hanning(n)))
-    freqs = np.fft.rfftfreq(n, 1.0 / fs)
-    peak = freqs[np.argmax(spec)]
-    assert abs(peak - 500) < 20
-
-
-def test_ook_recovers_bits_clean():
-    # build a known bit pattern, recover it from the envelope
-    pattern = [1, 0, 1, 1, 0, 0, 1, 0]
-    spb = 100
-    iq, bits = ook_burst(pattern, spb, sample_rate=100_000, amp=1.0)
-    env = demod.ook_envelope(iq)
-    sliced = demod.ook_slice(env)
-    # downsample the per-sample decisions back to per-bit by majority vote
-    recovered = []
-    for i in range(len(pattern)):
-        chunk = sliced[i * spb:(i + 1) * spb]
-        recovered.append(1 if chunk.mean() > 0.5 else 0)
-    assert recovered == pattern
 
 
 def test_ook_recovers_bits_with_noise():
@@ -204,3 +162,55 @@ def test_estimate_symbol_rate_robust_to_glitches():
     spb, rate = demod.estimate_symbol_rate(bits, 1_000_000, min_run=3)
     # should stay near 100 (the real symbol), not collapse toward 1
     assert spb > 50, f"estimate collapsed to {spb}"
+
+
+def test_deemphasis_coefficients_validate():
+    from sdr_dsp.core.demod.analog import deemphasis_coefficients
+    with pytest.raises(ValueError, match="> 0"):
+        deemphasis_coefficients(48_000, tau_us=0)
+    with pytest.raises(ValueError, match="Nyquist"):
+        deemphasis_coefficients(2_000, tau_us=75.0)      # corner 2122 Hz > 1 kHz
+    b, a = deemphasis_coefficients(48_000, 75.0)
+    assert len(b) == 2 and len(a) == 2 and a[0] == 1.0
+
+
+def test_deemphasis_attenuates_highs():
+    # de-emphasis is a lowpass: a high-frequency tone should be attenuated
+    # more than a low-frequency one.
+    fs = 48_000
+    n = 10_000
+    t = np.arange(n) / fs
+    low = np.cos(2 * np.pi * 500 * t)
+    high = np.cos(2 * np.pi * 10_000 * t)
+    lo_out = deemphasis(low, fs)
+    hi_out = deemphasis(high, fs)
+    # compare output amplitude (std) -- high should be reduced more
+    assert np.std(hi_out) < np.std(lo_out)
+
+
+def test_deemphasis_length_preserved():
+    out = deemphasis(np.ones(500), 48_000)
+    assert len(out) == 500
+
+
+@pytest.mark.parametrize("tau_us,corner_hz", [(75.0, 2122.1), (50.0, 3183.1)])
+def test_deemphasis_time_constant_is_pinned(tau_us, corner_hz):
+    # The -3 dB corner of the one-pole network is 1/(2*pi*tau): 2122 Hz for the
+    # 75 us Americas/Korea standard, 3183 Hz for 50 us elsewhere. The other
+    # de-emphasis tests only check "highs are attenuated", which any lowpass
+    # -- and either constant -- satisfies. Measure a tone AT the corner: it
+    # must come out 3 dB down (+/-0.3 dB), and a tone at the OTHER standard's
+    # corner must not.
+    from sdr_dsp.core import deemphasis
+    fs = 48_000
+    t = np.arange(int(fs * 0.5)) / fs
+
+    def gain_db(f_hz):
+        x = np.sin(2 * np.pi * f_hz * t)
+        y = deemphasis(x, fs, tau_us=tau_us)[len(t) // 2:]       # steady state
+        return 20 * np.log10(np.sqrt(np.mean(y ** 2)) / np.sqrt(0.5))
+
+    assert gain_db(corner_hz) == pytest.approx(-3.01, abs=0.3)
+    assert gain_db(100.0) == pytest.approx(0.0, abs=0.1)       # passband flat
+    other = 3183.1 if tau_us == 75.0 else 2122.1
+    assert abs(gain_db(other) + 3.01) > 1.0                     # distinguishes the constants

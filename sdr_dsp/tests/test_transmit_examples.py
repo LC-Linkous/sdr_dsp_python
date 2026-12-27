@@ -6,7 +6,6 @@ no-hardware step before the two-SDR bench test. They exercise the example's own
 modulate/demod chains and its key_out() driver, not just the core primitives.
 """
 
-import importlib.util
 import sys
 from pathlib import Path
 
@@ -17,6 +16,7 @@ from sdr_dsp.sinks import LoopbackSink, TXSink
 # examples aren't a package; add the dir so we can import the example module
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "examples"))
 import transmit_examples as tx        # noqa: E402
+from helpers.scripts import load_script
 
 
 ALL_SCHEMES = list(tx.SCHEMES)
@@ -85,10 +85,7 @@ def test_run_offline_reports_all_pass():
 def test_hackrf_sink_seam_is_guarded():
     """The device adapter satisfies TXSink, constructs safely (armed=False), and
     refuses to transmit -- so key_out reaches the seam and stops."""
-    path = Path(__file__).resolve().parent.parent / "examples" / "hackrf_sink.py"
-    spec = importlib.util.spec_from_file_location("hackrf_sink", path)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
+    mod = load_script("examples/hackrf_sink.py", "hackrf_sink")
 
     sink = mod.HackRFSink(tx.FS, tx.DEFAULT_CENTER_HZ)
     assert isinstance(sink, TXSink)

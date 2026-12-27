@@ -34,6 +34,7 @@ from sdr_dsp.core import (
 )
 from sdr_dsp.core.modulate.digital import (bpsk_modulate, fsk_modulate,
                                            ook_modulate, qpsk_modulate)
+import sdr_dsp as S
 
 TOL_DB = 0.5
 
@@ -241,3 +242,48 @@ def test_full_receive_chain_is_within_a_db_of_theory(name, mod, dem, k, order):
     for e in (6.0, 8.0):
         ber = _chain_ber(mod, lambda r, d=dem: d(r), k, order, e, seed=int(e))
         _in_band(ber, lambda g: Q(np.sqrt(2 * g)), e, tol_db=1.0)
+
+
+# ----------------------------------------------------------------- BER
+def test_bit_error_rate_finds_shift_and_inversion():
+    rng = np.random.default_rng(5)
+    b = rng.integers(0, 2, 1000).astype(np.uint8)
+    rx = np.r_[1, 0, 1, 1 - b]
+    rx[100] ^= 1
+    r = S.bit_error_rate(b, rx, max_shift=5, allow_inversion=True)
+    assert (r.shift, r.inverted, r.errors, r.bits) == (3, True, 1, 1000)
+    assert r.ber == pytest.approx(1e-3)
+    assert S.bit_error_rate(b, b).ber == 0.0
+
+
+def test_ber_theory_is_the_independently_written_formulas():
+    """ber_theory and tests/test_ber_theory.py's closed forms were written
+    separately; the demods are tested against the latter, so the library's
+    curves must agree with them for every scheme."""
+    import test_ber_theory as T
+    e = np.array([0.0, 3.0, 6.0, 9.0, 12.0])
+    g = 10 ** (e / 10)
+    for name, (_, _, _, theory, _, _) in T.CASES.items():
+        assert np.allclose(S.ber_theory(name, e), theory(g), rtol=1e-9), name
+    assert np.allclose(S.ber_theory("ook_noncoherent", e), [T._ook_theory(x) for x in g],
+                       rtol=1e-3)
+    assert np.allclose(S.ber_theory("fsk_noncoherent", e), 0.5 * np.exp(-g / 2))
+    assert np.allclose(S.ber_theory("fsk_coherent", e), T.Q(np.sqrt(g)))
+
+
+def test_ber_theory_values():
+    assert S.ber_theory("bpsk", 9.6) == pytest.approx(1.0e-5, rel=0.05)
+    assert S.ber_theory("dbpsk", 0.0) == pytest.approx(0.5 * np.exp(-1))
+    assert S.ber_theory("qpsk", [0, 10]).shape == (2,)
+    with pytest.raises(ValueError):
+        S.ber_theory("64qam", 10)
+
+
+def test_library_modulators_match_the_theory_tests_reference_mappers():
+    import test_ber_theory as T
+    rng = np.random.default_rng(15)
+    b = rng.integers(0, 2, 240).astype(np.uint8)
+    assert np.allclose(S.psk8_modulate(b), T._psk8(b), atol=1e-6)
+    assert np.allclose(S.qam16_modulate(b), T._qam16(b), atol=1e-6)
+    assert np.allclose(S.dbpsk_modulate(b), T._dbpsk(b), atol=1e-6)
+    assert np.allclose(S.dqpsk_modulate(b), T._dqpsk(b), atol=1e-6)

@@ -18,8 +18,11 @@ from sdr_dsp.core.framing import DEFAULT_SYNC, DEFAULT_PREAMBLE_BITS
 
 # -- CRC --------------------------------------------------------------------
 
-def test_crc16_deterministic():
-    assert crc16(b"hello") == crc16(b"hello")
+def test_crc16_is_crc_ccitt_false():
+    # poly 0x1021, init 0xFFFF, no reflection, no final XOR: the published
+    # check value of CRC-16/CCITT-FALSE over "123456789" is 0x29B1
+    assert crc16(b"123456789") == 0x29B1
+    assert crc16(b"") == 0xFFFF
 
 
 def test_crc16_changes_with_data():
@@ -55,11 +58,6 @@ def test_max_payload_ok():
     assert found[0]["payload"] == payload and found[0]["crc_ok"]
 
 
-def test_oversize_payload_raises():
-    with pytest.raises(ValueError):
-        build_frame(bytes(256))
-
-
 def test_two_frames_with_junk():
     rng = np.random.default_rng(0)
     junk = rng.integers(0, 2, 50).astype(np.uint8)
@@ -79,22 +77,6 @@ def test_no_frame_in_random_bits():
 
 
 # -- corruption detection ---------------------------------------------------
-
-def test_crc_catches_payload_corruption():
-    frame = build_frame(b"DATA").copy()
-    # payload starts after preamble(32)+sync(16)+length(8)=56; flip a payload bit
-    frame[60] ^= 1
-    found = find_frames(frame)
-    assert len(found) == 1
-    assert not found[0]["crc_ok"]
-
-
-def test_sync_tolerates_small_errors():
-    # a couple of bit errors in the sync word should still be found
-    frame = build_frame(b"OK").copy()
-    frame[33] ^= 1                      # one bit in the sync region
-    found = find_frames(frame, max_sync_errors=2)
-    assert len(found) == 1 and found[0]["payload"] == b"OK"
 
 
 @pytest.mark.parametrize("tolerance", [0, 1, 2, 3])
@@ -143,17 +125,6 @@ def test_full_chain_through_modulation(scheme):
     assert len(found) == 1
     assert found[0]["payload"] == payload
     assert found[0]["crc_ok"]
-
-
-def test_bit_offset_reported():
-    # bit_offset is where the SYNC WORD was found (after pad + preamble),
-    # which is where the receiver locks -- not the start of the preamble.
-    from sdr_dsp.core.framing import DEFAULT_PREAMBLE_BITS
-    rng = np.random.default_rng(2)
-    pad = rng.integers(0, 2, 40).astype(np.uint8)
-    stream = np.concatenate([pad, build_frame(b"X")])
-    found = find_frames(stream)
-    assert found[0]["bit_offset"] == 40 + DEFAULT_PREAMBLE_BITS
 
 
 def test_near_miss_sync_in_noise_does_not_swallow_the_real_frame():
@@ -232,3 +203,26 @@ def test_default_sync_word_is_the_documented_wire_value():
     ac = np.correlate(b, b, "full")
     assert ac[len(b) - 1] == 16
     assert np.max(np.abs(np.delete(ac, len(b) - 1))) <= 5
+
+
+def test_find_frames_stops_at_truncated_length_byte():
+    # Sync word present, but the stream ends before the length byte is
+    # complete: find_frames must return nothing rather than index past the end.
+    frame = build_frame(b"ok")              # preamble, sync, length, payload, CRC
+    sync_len = len(DEFAULT_SYNC)            # DEFAULT_SYNC is already in bits
+    preamble_len = len(frame) - sync_len - 8 - 2 * 8 - 16
+    cut = frame[:preamble_len + sync_len + 3]               # 3 bits of length
+    assert find_frames(cut) == []
+
+
+def test_corrupt_payload_is_flagged_not_dropped():
+    # the same guarantee without the channel: flip one payload bit in an
+    # otherwise perfect frame; the frame is FOUND (sync intact) and crc_ok is
+    # False, so a link layer can NAK it rather than never hearing about it
+    frame = build_frame(b"CQ DE SDR").copy()
+    payload_bit = 32 + 16 + 8 + 3            # preamble + sync + length byte + 3
+    frame[payload_bit] ^= 1
+    found = find_frames(frame)
+    assert len(found) == 1
+    assert not found[0]["crc_ok"]
+    assert found[0]["payload"] != b"CQ DE SDR"

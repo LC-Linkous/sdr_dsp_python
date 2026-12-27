@@ -11,6 +11,11 @@ import pytest
 from sdr_dsp.core import (carrier_recovery, symbol_sync, LoopDiagnostics,
                           bpsk_modulate, qpsk_modulate, rrc_taps, fir_apply)
 from sdr_dsp.core.sync import TED_GAIN
+from sdr_dsp.core.demod.timing import estimate_symbol_rate
+from sdr_dsp.core.sync import _lock_trace
+import sdr_dsp as S
+from helpers.signals import tone
+from helpers.signals import awgn
 
 
 def _bpsk(nsym, sps, seed=0):
@@ -44,12 +49,6 @@ def test_carrier_decision_directed_locks():
     _, diag = carrier_recovery(rx, method="decision_directed", order=2,
                                diagnostics=True)
     assert diag.locked
-
-
-def test_carrier_bad_method():
-    import pytest
-    with pytest.raises(ValueError):
-        carrier_recovery(np.ones(100, dtype=np.complex64), method="nope")
 
 
 def test_carrier_diagnostics_optional():
@@ -382,18 +381,6 @@ def test_costas_lock_time_for_a_phase_step(order, within):
     assert np.mean(np.abs(diag.error[-500:])) < 0.01
 
 
-def test_symbol_sync_bad_method():
-    import pytest
-    sym, _ = _bpsk(100, 4, seed=6)
-    with pytest.raises(ValueError):
-        symbol_sync(sym, 4, method="nope")
-
-
-def test_symbol_sync_too_short():
-    out = symbol_sync(np.ones(3, dtype=np.complex64), 8)
-    assert len(out) == 0
-
-
 def test_loop_diagnostics_to_csv(tmp_path):
     err = np.array([0.1, 0.05, 0.02])
     est = np.array([1.0, 1.0, 1.0])
@@ -441,3 +428,78 @@ def test_carrier_loop_ramp_error_is_the_type_2_theory(loop_bw, ramp):
     _, d = carrier_recovery(x, method="decision_directed", order=2, loop_bw=loop_bw,
                             diagnostics=True)
     assert np.mean(d.error[-20_000:]) == pytest.approx(ramp / _rice_beta(loop_bw), rel=0.01)
+
+
+FS = 1_000_000.0
+
+
+def test_estimate_symbol_rate_degenerate_inputs():
+    # no bits -> no runs -> (0, 0) rather than a division by zero
+    assert estimate_symbol_rate(np.zeros(0, dtype=np.uint8), FS) == (0.0, 0.0)
+    # every interior run shorter than min_run -> falls back to the raw runs,
+    # still returns a finite positive estimate rather than raising
+    bits = np.array([0] * 10 + [1, 0, 1, 0, 1, 0] + [0] * 10, dtype=np.uint8)
+    spb, rate = estimate_symbol_rate(bits, FS, min_run=5)
+    assert spb > 0 and rate == pytest.approx(FS / spb)
+
+
+def test_lock_trace_empty():
+    lock, locked = _lock_trace(np.zeros(0))
+    assert lock.size == 0 and locked is False
+
+
+EMPTY = np.zeros(0, dtype=np.complex64)
+
+
+def test_carrier_recovery_empty_with_and_without_diagnostics():
+    out = carrier_recovery(EMPTY, order=2)
+    assert out.size == 0
+    out, diag = carrier_recovery(EMPTY, order=2, diagnostics=True)
+    assert out.size == 0 and diag.locked is False
+
+
+def test_symbol_sync_too_short_returns_empty_diagnostics():
+    short = np.ones(5, dtype=np.complex64)
+    syms, diag = symbol_sync(short, samples_per_symbol=4, diagnostics=True)
+    assert syms.size == 0 and diag.locked is False
+    assert symbol_sync(short, samples_per_symbol=4).size == 0
+
+
+def test_symbol_sync_writes_csv_when_asked(tmp_path):
+    rng = np.random.default_rng(3)
+    bits = rng.integers(0, 2, 200) * 2 - 1
+    iq = np.repeat(bits, 4).astype(np.complex64)
+    path = tmp_path / "loop.csv"
+    syms = symbol_sync(iq, samples_per_symbol=4, csv_path=str(path))
+    assert syms.size > 0
+    text = path.read_text().splitlines()
+    assert text[0] == "sample,error,estimate,lock"
+    assert len(text) == syms.size + 1              # header + one row per symbol
+
+
+def test_pll_locks_to_a_tone():
+    fs, n = 1e5, 60_000
+    rng = np.random.default_rng(21)
+    x = tone(312.5, fs, n, phase=1.0) + 0.05 * awgn(rng, n, 1.0)
+    r = S.pll(x, fs, loop_bw=0.01)
+    assert np.mean(r.freq_hz[-10_000:]) == pytest.approx(312.5, abs=0.5)
+    assert np.std(np.angle(r.output[-10_000:])) < 0.1
+
+
+@pytest.mark.parametrize("loop_bw", [0.02, 0.05])
+def test_pll_ramp_error_is_the_type_2_loop_theory(loop_bw):
+    """A second-order (type 2) loop follows a frequency ramp of R rad/sample^2
+    with a standing phase error of R / beta, beta being the integrator gain
+    (carrier_recovery's loop-gain formula). Measured to 4 digits on the
+    first audit, so a 2 % band catches any change to the loop gains."""
+    fs, n = 1e5, 60_000
+    t = np.arange(n) / fs
+    rate = 500.0                                                  # Hz per second
+    x = np.exp(2j * np.pi * (200 * t + 0.5 * rate * t ** 2)).astype(np.complex64)
+    r = S.pll(x, fs, loop_bw=loop_bw, initial_hz=200)
+    d = 0.707
+    th = loop_bw / (d + 1 / (4 * d))
+    beta = 4 * th * th / (1 + 2 * d * th + th * th)
+    want = 2 * np.pi * rate / fs ** 2 / beta
+    assert np.mean(r.error[-5000:]) == pytest.approx(want, rel=0.02)
+    assert r.freq_hz[-1] == pytest.approx(200 + rate * t[-1], abs=0.5)

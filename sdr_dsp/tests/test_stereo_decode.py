@@ -116,9 +116,10 @@ def test_sum_of_channels_is_mono_compatible():
     assert err < 0.05, f"stereo sum diverges from mono by {err:.3f}"
 
 
-def test_short_input_returns_empty_pair():
-    l, r = fm_stereo_decode(np.zeros(2), COMP_FS)
-    assert len(l) == 2 and len(r) == 2
+def test_input_too_short_to_decode_comes_back_silent():
+    # under 4 samples there is nothing to filter: silence of the same length
+    left, right = fm_stereo_decode(np.ones(2), COMP_FS)
+    assert np.array_equal(left, np.zeros(2)) and np.array_equal(right, np.zeros(2))
 
 
 # ---------------------------------------------------------------------------

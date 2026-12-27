@@ -21,6 +21,9 @@ from scipy import signal as sig
 
 from sdr_dsp.core import (capture_health, fm_pilot_excess_db, search_gain,
                           peak_counts)
+from helpers.signals import noise
+from helpers.signals import tone
+from helpers.signals import fm_station
 
 FS = 2_000_000
 
@@ -70,14 +73,6 @@ def test_health_still_accepts_a_real_station():
     assert h["channel_excess_db"] > 10
 
 
-def test_health_counts_match_loader_scale():
-    """load_iq normalizes int8 by 128, so a full-scale sample must read as
-    128 counts, not 126.99."""
-    x = np.array([1.0 + 0j], dtype=np.complex64).repeat(16)
-    h = capture_health(x, FS)
-    assert h["adc_counts"] == pytest.approx(128.0)
-
-
 # ---------------------------------------------------------------------------
 # 2. the pilot check separates "energy" from "an FM broadcast station"
 # ---------------------------------------------------------------------------
@@ -120,10 +115,7 @@ class RadioModel:
         self.noise = float(rx_noise_counts)
         rng = np.random.default_rng(seed)
         n = int(FS * 0.06)
-        t = np.arange(n) / FS
-        msg = 0.6 * np.sin(2 * np.pi * 500 * t) + 0.09 * np.sin(
-            2 * np.pi * 19_000 * t)
-        self._clean = np.exp(2j * np.pi * 75e3 * np.cumsum(msg) / FS)
+        self._clean = fm_station(FS, n)
         self._noise = (rng.standard_normal(n) + 1j * rng.standard_normal(n)
                        ) / np.sqrt(2)
 
@@ -237,13 +229,9 @@ def test_peak_counts_is_per_component():
 # capture_health verdicts: the thresholds live here, consumers key off `verdict`
 # ---------------------------------------------------------------------------
 
-def _wgn(n=200_000, seed=0):
-    rng = np.random.default_rng(seed)
-    return (rng.standard_normal(n) + 1j * rng.standard_normal(n)).astype(np.complex64)
-
 
 def _clipped(scale=0.8):
-    x = _wgn() * scale
+    x = noise(200_000) * scale
     return (np.clip(x.real, -1, 1) + 1j * np.clip(x.imag, -1, 1)).astype(np.complex64)
 
 
@@ -252,10 +240,10 @@ def test_capture_health_verdict_for_each_failure():
     assert HEALTH_VERDICTS == ("clipping", "under_driven", "stuck_dc", "no_carrier", "ok")
     cases = {
         "clipping": capture_health(_clipped(), 2e6),
-        "under_driven": capture_health(_wgn() * 0.002, 2e6),
-        "stuck_dc": capture_health(_wgn() * 0.02 + 0.3, 2e6),
-        "no_carrier": capture_health(_wgn() * 0.1, 2e6, channel_bw_hz=100e3),
-        "ok": capture_health(_wgn() * 0.1, 2e6),
+        "under_driven": capture_health(noise(200_000) * 0.002, 2e6),
+        "stuck_dc": capture_health(noise(200_000) * 0.02 + 0.3, 2e6),
+        "no_carrier": capture_health(noise(200_000) * 0.1, 2e6, channel_bw_hz=100e3),
+        "ok": capture_health(noise(200_000) * 0.1, 2e6),
     }
     for want, h in cases.items():
         assert h["verdict"] == want, f"{want}: got {h['verdict']} {h['reasons']}"
@@ -285,11 +273,12 @@ def test_capture_health_metrics_and_thresholds():
     # the threshold is a parameter, so a consumer can be stricter or looser
     assert capture_health(x, 2e6, max_clip_fraction=0.5)["verdict"] == "ok"
     # a healthy direct-conversion capture carries a little DC and passes
-    h = capture_health(_wgn() * 0.1 + 0.01, 2e6)
+    h = capture_health(noise(200_000) * 0.1 + 0.01, 2e6)
     assert h["verdict"] == "ok" and 0.05 < h["dc_ratio"] < 0.1
-    assert capture_health(_wgn() * 0.1 + 0.01, 2e6, max_dc_ratio=0.05)["verdict"] == "stuck_dc"
+    stuck = capture_health(noise(200_000) * 0.1 + 0.01, 2e6, max_dc_ratio=0.05)
+    assert stuck["verdict"] == "stuck_dc"
     # a short capture with channel_bw_hz: spectral check "not computed", not failed
-    h = capture_health(_wgn(1000) * 0.1, 2e6, channel_bw_hz=100e3)
+    h = capture_health(noise(1000) * 0.1, 2e6, channel_bw_hz=100e3)
     assert h["channel_excess_db"] is None and h["verdict"] == "ok"
     # empty
     h = capture_health(np.zeros(0, dtype=np.complex64), 2e6)
@@ -379,3 +368,26 @@ def test_channel_excess_is_in_band_over_annulus_power():
     x = (wn(1e-4) + sig_).astype(np.complex64)
     h = capture_health(x, fs, channel_bw_hz=bw)
     assert h["channel_excess_db"] == pytest.approx(10.0, abs=0.4)
+
+
+EMPTY = np.zeros(0, dtype=np.complex64)
+
+
+def test_peak_counts_empty():
+    assert peak_counts(EMPTY) == 0.0
+
+
+def test_fm_pilot_excess_db_none_when_decimation_starves_the_fft():
+    # Long enough on input (> 4*nfft), but at 100 MS/s the channelizing
+    # decimation leaves a few hundred samples: not enough for even the
+    # shrunken FFT, so the metric declines rather than returning noise.
+    iq = tone(19e3, 100e6, 70_000)
+    assert fm_pilot_excess_db(iq, 100e6) is None
+
+
+def test_fm_pilot_excess_db_none_when_pilot_above_channelized_nyquist():
+    # 2 Msps decimates by 4 to 500 kS/s, so the demodulated spectrum ends at
+    # 250 kHz: a "pilot" at 300 kHz has no bin (None), one at 200 kHz does
+    iq = tone(1e3, 2e6, 1 << 19)
+    assert fm_pilot_excess_db(iq, 2e6, pilot_hz=300e3) is None
+    assert fm_pilot_excess_db(iq, 2e6, pilot_hz=200e3) is not None

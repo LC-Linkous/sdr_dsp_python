@@ -29,6 +29,7 @@ from sdr_dsp.core.features import (
     FEATURE_NAMES,
     EVM_FEATURE_NAMES,
 )
+from sdr_dsp import core as C
 
 
 # ---------------------------------------------------------------------------
@@ -194,7 +195,7 @@ def test_fingerprint_vector_length_and_finite(proper_signal):
         proper_signal, sample_rate=1e6, carrier_hz=2.4e9, cfo_hz=500.0
     )
     assert names == FEATURE_NAMES
-    assert vec.shape[0] == len(FEATURE_NAMES)
+    assert vec.shape[0] == len(FEATURE_NAMES) == 14
     # impairment slots (first 5) are always finite; EVM slots NaN without symbols
     n_impair = len(FEATURE_NAMES) - len(EVM_FEATURE_NAMES)
     assert np.all(np.isfinite(vec[:n_impair]))
@@ -318,18 +319,6 @@ def test_proper_signal_does_not_warn(proper_signal):
         estimate_iq_imbalance(proper_signal)  # must not raise
 
 
-def test_flattened_core_api():
-    """The feature/synthesis API is reachable from sdr_dsp.core, house-style."""
-    from sdr_dsp.core import (
-        fingerprint_vector, FEATURE_NAMES, iq_image_ratio,
-        make_device_impairments, apply_device_impairments,
-    )
-    assert len(FEATURE_NAMES) == 14
-    for fn in (fingerprint_vector, iq_image_ratio,
-               make_device_impairments, apply_device_impairments):
-        assert callable(fn)
-
-
 def test_estimate_iq_imbalance_of_nothing_is_zero_without_warnings():
     import warnings
     with warnings.catch_warnings():
@@ -441,3 +430,39 @@ def test_phase_noise_variance_against_a_varying_reference():
     # increment variance s2 (plus a constant CFO, which differencing removes)
     walk = np.exp(1j * (np.cumsum(rng.normal(0, np.sqrt(s2), n)) + 0.3 * np.arange(n)))
     assert estimate_phase_noise_variance(walk) == pytest.approx(s2, rel=0.02)
+
+
+def test_evm_stats_normalize_requires_reference():
+    rx = np.array([1 + 1j, -1 - 1j], dtype=np.complex64)
+    with pytest.raises(ValueError, match="normalize=True requires ref_symbols"):
+        evm_stats(rx, normalize=True)
+
+
+def test_evm_stats_normalize_divides_by_reference_rms():
+    ref = np.array([2 + 0j, -2 + 0j, 0 + 2j, 0 - 2j], dtype=np.complex64)
+    err = ref * 0.1                                # 10 % gain error, |ref| = 2
+    normed = evm_stats(err, ref_symbols=ref, normalize=True)
+    raw = evm_stats(err, ref_symbols=ref, normalize=False)
+    i_rms = EVM_FEATURE_NAMES.index("evm_rms")
+    assert raw[i_rms] == pytest.approx(0.2, rel=1e-6)
+    assert normed[i_rms] == pytest.approx(0.1, rel=1e-6)   # divided by ref RMS 2
+
+
+def test_impairment_estimators_on_silence():
+    silent = np.zeros(128, dtype=np.complex64)
+    assert iq_image_ratio(silent) == 0.0
+    assert estimate_iq_imbalance(silent) == (0.0, 0.0)
+
+
+FS = 1_000_000.0
+
+
+def test_feature_estimators_are_quiet_on_empty_input():
+    import warnings
+    empty = np.zeros(0, np.complex64)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert C.iq_image_ratio(empty) == 0.0
+        assert np.isnan(C.estimate_phase_noise_variance(empty))
+        vec, _names = C.fingerprint_vector(empty, FS, 915e6)
+    assert len(vec) == len(C.FEATURE_NAMES)

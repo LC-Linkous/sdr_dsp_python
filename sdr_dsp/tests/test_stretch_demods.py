@@ -4,31 +4,9 @@ algorithms work on good signals, not robust reception.
 """
 
 import numpy as np
+import pytest
 
 from sdr_dsp.core import qam16_demod, dsss_despread, fhss_detect_hops
-
-
-_QAM_GRAY = {(0, 0): -3, (0, 1): -1, (1, 1): 1, (1, 0): 3}
-
-
-def test_qam16_roundtrip_clean():
-    rng = np.random.default_rng(0)
-    nsym = 400
-    tx_bits = rng.integers(0, 2, nsym * 4)
-    syms = []
-    for k in range(nsym):
-        i = _QAM_GRAY[(tx_bits[4*k], tx_bits[4*k+1])]
-        q = _QAM_GRAY[(tx_bits[4*k+2], tx_bits[4*k+3])]
-        syms.append(i + 1j * q)
-    syms = np.array(syms, dtype=np.complex64)
-    bits, _ = qam16_demod(syms)
-    assert np.mean(np.array(bits) != tx_bits) == 0.0
-
-
-def test_qam16_four_bits_per_symbol():
-    syms = np.array([3 + 3j, -1 - 1j], dtype=np.complex64)
-    bits, _ = qam16_demod(syms)
-    assert len(bits) == 2 * 4
 
 
 def test_qam16_empty():
@@ -49,16 +27,22 @@ def test_dsss_despread_known_code():
 
 
 def test_dsss_processing_gain():
-    # despreading should pull a signal out of noise stronger than the raw chips
+    # Despreading a 7-chip code sums 7 chips coherently: amplitude x7, noise
+    # x sqrt(7), so the symbol error rate falls from the raw chip's Q(1/sigma)
+    # to Q(sqrt(7)/sigma). With sigma = 2 per rail: 0.31 per chip, 0.093 per
+    # symbol, checked over 4000 symbols.
+    from scipy.stats import norm
     rng = np.random.default_rng(2)
     code = np.array([1, -1, 1, -1, -1, 1, -1], dtype=np.complex64)
-    data = np.array([1, 1, -1], dtype=np.complex64)
-    spread = np.concatenate([d * code for d in data]).astype(np.complex64)
-    noisy = spread + 2.0 * (rng.standard_normal(len(spread))
-                            + 1j * rng.standard_normal(len(spread)))
-    rec = dsss_despread(noisy, code)
-    # even at this noise the signs should mostly survive (processing gain)
-    assert np.array_equal(np.sign(rec.real), data.real)
+    data = rng.choice([-1.0, 1.0], 4000).astype(np.complex64)
+    spread = (data[:, None] * code[None, :]).ravel()
+    sigma = 2.0
+    noisy = spread + sigma * (rng.standard_normal(spread.size)
+                              + 1j * rng.standard_normal(spread.size))
+    chip_err = np.mean(np.sign(noisy.real) != spread.real)
+    sym_err = np.mean(np.sign(dsss_despread(noisy, code).real) != data.real)
+    assert chip_err == pytest.approx(norm.sf(1 / sigma), abs=0.01)
+    assert sym_err == pytest.approx(norm.sf(np.sqrt(7) / sigma), abs=0.015)
 
 
 def test_dsss_short_input():

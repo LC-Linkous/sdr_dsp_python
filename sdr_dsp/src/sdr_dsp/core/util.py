@@ -13,9 +13,34 @@ from typing import Any
 
 import numpy as np
 
+from . import _validate as _v
+
 # one canonical floor for log conversions, so dB readings are consistent
 # everywhere instead of each call site picking its own 1e-9/1e-12/1e-20.
 DB_EPSILON = 1e-20
+
+
+def analytic_signal(x: Any) -> np.ndarray:
+    """Analytic signal x + j*H(x) of a real signal (H = Hilbert transform).
+
+    Built with the FFT the standard way: negative frequencies zeroed, positive
+    ones doubled, and DC (plus, for an even length, the Nyquist bin) kept at
+    1x, since they belong to neither side -- the same weighting as
+    ``scipy.signal.hilbert``. Internal: used by ``fm_stereo_decode`` (pilot
+    phase) and ``ssb_modulate``. Returns complex128.
+    """
+    x = np.asarray(x, dtype=np.float64)
+    n = len(x)
+    if n == 0:
+        return np.zeros(0, dtype=np.complex128)
+    h = np.zeros(n)
+    h[0] = 1.0
+    if n % 2 == 0:
+        h[1:n // 2] = 2.0
+        h[n // 2] = 1.0
+    else:
+        h[1:(n + 1) // 2] = 2.0
+    return np.fft.ifft(np.fft.fft(x) * h)
 
 
 def to_db(x: Any, *, power: bool = True, epsilon: float = DB_EPSILON) -> np.ndarray:
@@ -58,8 +83,7 @@ def normalize(iq: Any, mode: str = "peak", target: float = 1.0) -> np.ndarray:
     Returns a new array (does not modify the input). A zero/empty signal is
     returned unchanged (nothing sensible to scale to).
     """
-    if mode not in ("peak", "rms", "none"):
-        raise ValueError(f"mode must be one of 'peak', 'rms', 'none', got {mode!r}")
+    _v.one_of("mode", mode, ("peak", "rms", "none"))
     iq = np.asarray(iq)
     if np.iscomplexobj(iq):
         iq = iq.astype(np.complex64, copy=False)      # library IQ dtype

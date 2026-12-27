@@ -11,26 +11,16 @@ from __future__ import annotations
 
 import hashlib
 
-import importlib.util
 import json
 import sys
 from pathlib import Path
 
 import numpy as np
 import pytest
-
-TOOL = Path(__file__).resolve().parent.parent / "tools" / "promote_to_sample_data.py"
-
-
-def _load():
-    spec = importlib.util.spec_from_file_location("_promote", TOOL)
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules["_promote"] = mod
-    spec.loader.exec_module(mod)
-    return mod
+from helpers.scripts import load_script
 
 
-promote = _load()
+promote = load_script("tools/promote_to_sample_data.py")
 
 
 # --------------------------------------------------------------------------

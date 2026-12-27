@@ -7,6 +7,7 @@ checks that ``show=True`` under Agg is harmless too (it is a no-op there).
 
 import numpy as np
 import pytest
+from helpers.signals import tone
 
 matplotlib = pytest.importorskip("matplotlib")
 matplotlib.use("Agg", force=True)
@@ -77,3 +78,23 @@ def test_import_error_message_names_the_extra(monkeypatch):
     monkeypatch.setattr(builtins, "__import__", no_mpl)
     with pytest.raises(ImportError, match="pip install matplotlib"):
         plot_sink._plt()
+
+
+def test_plot_spectrogram_rejects_too_short_input():
+    matplotlib = pytest.importorskip("matplotlib")
+    matplotlib.use("Agg", force=True)
+    from sdr_dsp.sinks import plot_spectrogram
+    with pytest.raises(ValueError, match="not enough samples"):
+        plot_spectrogram(tone(1e3, FS, 100), FS, nfft=1024)
+
+
+def test_plot_spectrogram_show_calls_pyplot(monkeypatch):
+    matplotlib = pytest.importorskip("matplotlib")
+    matplotlib.use("Agg", force=True)
+    import matplotlib.pyplot as plt
+    from sdr_dsp.sinks import plot_spectrogram
+    called = []
+    monkeypatch.setattr(plt, "show", lambda: called.append(True))
+    fig, ax = plot_spectrogram(tone(1e3, FS, 8192), FS, nfft=256, show=True)
+    assert called == [True]
+    plt.close(fig)

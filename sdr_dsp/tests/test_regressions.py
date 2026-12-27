@@ -99,12 +99,6 @@ def test_short_signals_keep_their_length_through_centered_filters():
     assert len(left) == len(right) == 300
 
 
-def test_centered_filter_matches_numpy_same_for_long_signals():
-    x = RNG.standard_normal(1000)
-    taps = RNG.standard_normal(31)
-    assert np.allclose(S.fir_apply_centered(x, taps), np.convolve(x, taps, "same"))
-
-
 @pytest.mark.parametrize("sps, span", [(3, 5), (5, 3), (4, 8)])
 def test_rrc_has_a_centre_tap_and_decodes_on_the_symbol_grid(sps, span):
     """sps*span odd gave an even tap count with no t=0 tap: shaped-then-
@@ -152,12 +146,6 @@ def test_snr_db_recovers_what_add_noise_set(set_db):
     noisy = S.add_noise(x, set_db, seed=3)
     got = S.snr_db(noisy, FS, signal_band_hz=(-85e3, 85e3), nfft=1024)
     assert abs(got - set_db) < 0.5, got
-
-
-def test_snr_db_is_minus_inf_without_a_signal():
-    noise = (RNG.standard_normal(16384) + 1j * RNG.standard_normal(16384)).astype(np.complex64)
-    noise_only = S.snr_db(noise, FS, (-1e3, 1e3))
-    assert noise_only < -20 or noise_only == float("-inf")
 
 
 def test_integer_inputs_do_not_overflow():
@@ -405,11 +393,6 @@ def test_loopback_sink_keeps_what_was_sent():
     assert list(sink.buffer.real) == [1, 1, 1, 1, 7, 7, 7, 7]
 
 
-def test_write_wav_rejects_complex(tmp_path):
-    with pytest.raises(TypeError, match="real audio"):
-        S.sinks.write_wav(tmp_path / "x.wav", np.array([1 + 1j, 0.5j]), 8000)
-
-
 # --------------------------------------------------------------------------
 # second pass: found by reading the library end to end
 # --------------------------------------------------------------------------
@@ -500,51 +483,11 @@ def test_wav_rate_is_rounded_not_truncated(tmp_path):
         assert w.getframerate() == 48000
 
 
-def test_streaming_stages_validate_like_their_functions():
-    with pytest.raises(TypeError, match="real audio"):
-        S.stream.StreamingDeemphasis(48_000)(IQ[:8])
-    with pytest.raises(ValueError, match="sample_rate"):
-        S.stream.StreamingMixer(0, 1e3)
-
-
 def test_stereo_decode_needs_a_rate_that_carries_the_subcarrier():
     """At an audio rate the 38 kHz subcarrier is not in the input at all; the
     decoder ran anyway and returned noise as the difference channel."""
     with pytest.raises(ValueError, match="sample_rate"):
         S.fm_stereo_decode(RNG.standard_normal(2000), 48_000)
-
-
-def test_calibration_refuses_an_empty_reference_and_saves_atomically(tmp_path):
-    with pytest.raises(ValueError, match="empty or all zeros"):
-        S.compute_cal_offset(np.zeros(0), -30.0)
-    with pytest.raises(ValueError, match="empty or all zeros"):
-        S.compute_cal_offset(np.zeros(100, np.complex64), -30.0)
-    cal = S.compute_cal_offset(IQ, -30.0, conditions={"lna": 16})
-    path = tmp_path / "cal.json"
-    cal.save(path)
-    before = path.read_bytes()
-    bad = S.Calibration(offset_db=1.0, conditions={"lna": np.int64(16)})
-    with pytest.raises(TypeError):
-        bad.save(path)                   # used to truncate the file first
-    assert path.read_bytes() == before
-
-
-def test_channelizer_argument_errors_name_the_argument():
-    with pytest.raises(ValueError, match="channel_bw_hz"):
-        S.channelize(IQ, FS, 0.0, 2 * FS)
-    with pytest.raises(ValueError, match="n_channels"):
-        S.channelize_bank(IQ, FS, 1)
-
-
-def test_feature_estimators_are_quiet_on_empty_input():
-    import warnings
-    empty = np.zeros(0, np.complex64)
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        assert C.iq_image_ratio(empty) == 0.0
-        assert np.isnan(C.estimate_phase_noise_variance(empty))
-        vec, _names = C.fingerprint_vector(empty, FS, 915e6)
-    assert len(vec) == len(C.FEATURE_NAMES)
 
 
 def test_complex_taps_are_refused_not_truncated():
@@ -568,14 +511,3 @@ def test_occupied_bandwidth_of_white_noise_is_the_fraction_of_fs(nfft):
     fs, n = 1e6, 1 << 21
     x = rng.standard_normal(n) + 1j * rng.standard_normal(n)
     assert abs(occupied_bandwidth(x, fs, 0.99, nfft=nfft) - 0.99 * fs) < 0.75 * fs / nfft
-
-
-def test_estimate_cfo_does_not_depend_on_the_tone_phase():
-    from sdr_dsp.core import estimate_cfo
-    fs = 1e6
-    # on a bin of the 8192-point segments, so every segment sees the same
-    # phase: a real-part spectrum would vanish at ph = pi/2
-    f0 = 100 * fs / 8192
-    for ph in (0.0, 1.7, 2.4, -2.4, np.pi / 2):     # pi/2: Re(X) = 0 at the tone
-        x = np.exp(1j * (2 * np.pi * f0 * np.arange(65_536) / fs + ph))
-        assert estimate_cfo(x, fs) == pytest.approx(f0, abs=fs / 8192)

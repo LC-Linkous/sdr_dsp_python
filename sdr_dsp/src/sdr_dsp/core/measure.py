@@ -11,8 +11,26 @@ from typing import Any
 import numpy as np
 
 from .spectral import psd
+from .demod.phase import instantaneous_frequency
 from ._validate import pair
 from . import _validate as _v
+
+
+def _fm_channel(iq: np.ndarray, sample_rate: float) -> tuple[np.ndarray, float]:
+    """Lowpass to a broadcast FM channel and decimate to ~500 kSps.
+
+    Shared by ``fm_pilot_excess_db`` and ``estimate_fm_cfo``: a discriminator
+    fed the full capture bandwidth is corrupted by out-of-channel noise and
+    adjacent stations. Taps scale with the decimation so the transition band
+    stays proportionate at any input rate. Returns (iq, new_sample_rate);
+    below ~1 Msps the input is returned unchanged.
+    """
+    decim = max(1, int(sample_rate // 480_000))
+    if decim == 1:
+        return iq, sample_rate
+    from .filters import design_lowpass, fir_apply
+    taps = design_lowpass(sample_rate, 120_000.0, num_taps=8 * decim + 1)
+    return fir_apply(iq, taps)[::decim], sample_rate / decim
 
 
 def power_dbfs(iq: Any) -> float:
@@ -210,13 +228,10 @@ def capture_health(
     if channel_bw_hz is not None and sample_rate > 0:
         nseg = min(64, iq.size // nfft)
         if nseg >= 4:
-            win = np.hanning(nfft)
-            acc = np.zeros(nfft)
-            for k in range(nseg):
-                seg = iq[k * nfft:(k + 1) * nfft] * win
-                acc += np.abs(np.fft.fftshift(np.fft.fft(seg))) ** 2
-            psd_lin = acc / nseg
-            freqs = np.fft.fftshift(np.fft.fftfreq(nfft, 1.0 / sample_rate))
+            # Welch average over at most 64 frames; only ratios of it are
+            # used below, so its scaling does not matter
+            freqs, psd_db = psd(iq[:nseg * nfft], sample_rate, nfft=nfft, window="hann")
+            psd_lin = 10.0 ** (psd_db / 10.0)
             # Noise reference: a MID-BAND annulus, not the outer band edges.
             # The SDR's own baseband anti-alias filter (~0.75 * fs on a
             # HackRF) rolls the edges off, so "in-band vs edges" reads tens
@@ -286,22 +301,12 @@ def fm_pilot_excess_db(
     iq = np.asarray(iq)
     if sample_rate <= 2.5 * pilot_hz or iq.size < 4 * nfft + 1:
         return None
-    # Channelize: lowpass to the FM channel and decimate to ~500 kSps
-    # before discriminating. Taps scale with the decimation so the
-    # transition band stays proportionate at any input rate.
-    decim = max(1, int(sample_rate // 480_000))
-    if decim > 1:
-        from .filters import design_lowpass, fir_apply
-        taps = design_lowpass(sample_rate, 120_000.0,
-                              num_taps=8 * decim + 1)
-        iq = fir_apply(iq, taps)[::decim]
-        sample_rate = sample_rate / decim
+    iq, sample_rate = _fm_channel(iq, sample_rate)
+    if iq.size < 4 * nfft + 1:            # only after decimation
+        nfft = 1 << max(10, int(np.log2(max(16, iq.size // 4))))
         if iq.size < 4 * nfft + 1:
-            nfft = 1 << max(10, int(np.log2(max(16, iq.size // 4))))
-            if iq.size < 4 * nfft + 1:
-                return None
-    # phase discriminator: angle(x[n] * conj(x[n-1])), radians/sample
-    demod = np.angle(iq[1:] * np.conj(iq[:-1])).astype(np.float64)
+            return None
+    demod = instantaneous_frequency(iq)               # radians/sample
     nseg = min(32, demod.size // nfft)
     win = np.hanning(nfft)
     acc = np.zeros(nfft // 2 + 1)
@@ -459,15 +464,11 @@ def estimate_cfo(iq: Any, sample_rate: float, nfft: int | None = None) -> float:
     if nfft is None:
         nfft = min(len(iq), 8192)
     nfft = _v.positive_int("nfft", nfft)
-    n_seg = len(iq) // nfft
-    if n_seg <= 1:
-        spec = np.abs(np.fft.fft(iq[:nfft], nfft)) ** 2
-    else:
-        segs = iq[:n_seg * nfft].reshape(n_seg, nfft)
-        spec = np.mean(np.abs(np.fft.fft(segs, axis=1)) ** 2, axis=0)
-    spec = np.fft.fftshift(spec)
-    freqs = np.fft.fftshift(np.fft.fftfreq(nfft, 1.0 / sample_rate))
-    return float(freqs[int(np.argmax(spec))])
+    if len(iq) < nfft:                # one zero-padded frame
+        iq = np.concatenate([iq, np.zeros(nfft - len(iq), dtype=np.complex64)])
+    # unwindowed (rectangular) average: the sharpest peak for a single tone
+    freqs, spec_db = psd(iq, sample_rate, nfft=nfft, window=None)
+    return float(freqs[int(np.argmax(spec_db))])
 
 
 def estimate_fm_cfo(
@@ -526,20 +527,10 @@ def estimate_fm_cfo(
     iq = np.asarray(iq, dtype=np.complex64)
     if sample_rate <= 2.0 * channel_bw_hz or iq.size < 4096:
         return None
-    # Channelize to the FM channel, mirroring fm_pilot_excess_db: lowpass and
-    # decimate to ~500 kSps before discriminating so out-of-channel energy
-    # does not pollute the mean. Taps scale with the decimation.
-    decim = max(1, int(sample_rate // 480_000))
-    if decim > 1:
-        from .filters import design_lowpass, fir_apply
-        taps = design_lowpass(sample_rate, 120_000.0, num_taps=8 * decim + 1)
-        iq = fir_apply(iq, taps)[::decim]
-        sample_rate = sample_rate / decim
+    iq, sample_rate = _fm_channel(iq, sample_rate)
     if iq.size < 2:
         return None
-    # phase discriminator -> instantaneous frequency in Hz
-    inst_hz = (np.angle(iq[1:] * np.conj(iq[:-1])).astype(np.float64)
-               * sample_rate / (2.0 * np.pi))
+    inst_hz = instantaneous_frequency(iq, sample_rate=sample_rate)
     trim = 0.75 * float(channel_bw_hz) if trim_hz is None else float(trim_hz)
     if trim > 0:
         keep = np.abs(inst_hz) <= trim

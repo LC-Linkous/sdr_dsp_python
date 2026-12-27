@@ -8,27 +8,14 @@ the tool's own SimulatedRadio, which shares the receive-chain model of the
 gain-search tests: the front end decides SNR, the VGA only decides level.
 """
 
-import importlib.util
 import io
-import sys
-from pathlib import Path
 
 import numpy as np
 import pytest
-
-TOOL = (Path(__file__).resolve().parent.parent / "tools"
-        / "preflight_collection.py")
+from helpers.scripts import load_script
 
 
-def _load():
-    spec = importlib.util.spec_from_file_location("_preflight", TOOL)
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules["_preflight"] = mod
-    spec.loader.exec_module(mod)
-    return mod
-
-
-pf = _load()
+pf = load_script("tools/preflight_collection.py")
 
 
 # ---------------------------------------------------------------------------
@@ -235,3 +222,28 @@ def test_a_rejected_quiet_candidate_is_followed_by_another(monkeypatch):
     assert rep["quiet_hz"] == tried[1] and rep["quiet_verified"]
     # the second try keeps clear of the first
     assert abs(tried[1] - tried[0]) >= pf.MIN_STATION_SPACING_HZ
+
+
+def test_quiet_can_be_found_below_the_band():
+    """Every in-band spot occupied; the only quiet air is below 88 MHz.
+    The preflight must sweep down there and find it."""
+    # stations fill the band; nothing below 88
+    stations = {f: 12.0 for f in np.arange(88.3e6, 108e6, 0.5e6)}
+    radio = pf.SimulatedRadio(stations)
+    out = io.StringIO()
+    ok, report = pf.run_preflight(radio, (88e6, 108e6), out=out)
+    assert report["quiet_hz"] is not None, out.getvalue()
+    assert report["quiet_hz"] < 88e6, (
+        f"quiet at {report['quiet_hz'] / 1e6} MHz -- should be below the band")
+
+
+def test_below_band_carrier_not_ranked_as_a_station():
+    """A carrier below 88 MHz must not become a station candidate (ranking
+    stays in-band) but must still block a quiet pick on top of it."""
+    radio = pf.SimulatedRadio({87.0e6: 20.0, 98.5e6: 25.0})
+    out = io.StringIO()
+    ok, report = pf.run_preflight(radio, (88e6, 108e6), out=out)
+    for s in report["stations"]:
+        assert s["freq"] >= 88e6, f"ranked an out-of-band signal: {s['freq']}"
+    if report["quiet_hz"] is not None:
+        assert abs(report["quiet_hz"] - 87.0e6) > 400e3

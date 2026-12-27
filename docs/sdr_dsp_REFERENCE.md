@@ -867,8 +867,11 @@ project. See §12 for the hardware-validation checklist this feeds into.
 - `fm_sweep.csv` — a frequency sweep reference.
 - `hackrf_one/` — sidecars and health reports for two full-length 8 Msps
   HackRF One FM recordings (98.1 and 103.7 MHz, 5 s each). Only the metadata
-  is in git; the 80 MB payloads are GitHub release assets, downloaded and
-  sha256-verified by `tools/fetch_sample_data.py`.
+  is in git. The 80 MB payloads are the same recordings hackrfpy keeps in its
+  repository (`hackrfpy/tests/fm_reference/` at tag V1.3.0), so
+  `tools/fetch_sample_data.py` downloads them from there and verifies each
+  against the sha256 in its sidecar, instead of this repository carrying a
+  second copy in its history.
 
 **Development corpus** (`dev_data/`, collected by `tools/collect_dev_data.py`;
 not shipped, regenerable): a structured FM set from one station — clean

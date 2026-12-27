@@ -5,7 +5,7 @@ catch when an example's signal generation or glue logic breaks.
 Every test here imports something from examples/. A test that only calls core
 functions belongs in the core test file for that function (six such tests were
 moved out: they duplicated test_agc / test_modulate / test_framing /
-test_channel / test_detect_extra line for line and tested no example code).
+test_channel / test_bursts_and_cfo line for line and tested no example code).
 The example SCRIPTS themselves are run end-to-end by test_examples_run.py.
 """
 
@@ -132,8 +132,6 @@ def test_burst_detector_finds_three():
     assert len(bursts) == 3
 
 
-
-
 def test_differential_psk_demo_ignores_offset():
     import differential_psk_demo as dp
     from sdr_dsp.core import dbpsk_demod, dqpsk_demod
@@ -181,7 +179,6 @@ def test_power_calibration_workflow():
     assert abs(cal2.power_dbm(ref) - (-30.0)) < 1e-6
 
 
-
 def test_channelizer_example_both_modes():
     import channelizer as ch
     from sdr_dsp.core import channelize, channelize_bank
@@ -193,9 +190,6 @@ def test_channelizer_example_both_modes():
     # bank
     chans, brate, freqs = channelize_bank(iq, fs, 8)
     assert chans.shape[0] == 8
-
-
-
 
 
 def test_two_station_link_example():

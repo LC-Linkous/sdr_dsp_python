@@ -260,7 +260,9 @@ The full API, generated from the code, is the
 
 ## Status
 
-Pre-1.0: the API can change between minor versions. The receive path is
+The public API follows semantic versioning from 1.0.0 (the
+[changelog](https://github.com/LC-Linkous/sdr_dsp_python/blob/main/CHANGELOG.md)
+says what counts as public). The receive path is
 complete and tested in software, and every digital demodulator is held to
 its theoretical bit error rate. FM is the only scheme validated on a real
 over-the-air capture; the transmit path and the ARQ link close the loop in

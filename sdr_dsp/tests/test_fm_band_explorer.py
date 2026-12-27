@@ -9,26 +9,13 @@ people looking in the wrong place.
 
 from __future__ import annotations
 
-import importlib.util
-import sys
-from pathlib import Path
 
 import numpy as np
 import pytest
-
-EXAMPLE = Path(__file__).resolve().parent.parent / "examples" / "fm_band_explorer.py"
-
-
-def _load():
-    sys.path.insert(0, str(EXAMPLE.parent))
-    spec = importlib.util.spec_from_file_location("_fm_band_explorer", EXAMPLE)
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules["_fm_band_explorer"] = mod
-    spec.loader.exec_module(mod)
-    return mod
+from helpers.scripts import load_script
 
 
-fbe = _load()
+fbe = load_script("examples/fm_band_explorer.py", dir_on_path=True)
 
 
 # --------------------------------------------------------------------------

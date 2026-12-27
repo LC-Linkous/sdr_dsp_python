@@ -13,6 +13,8 @@ import numpy as np
 import pytest
 
 import sdr_dsp as S
+from sdr_dsp.core.demod.analog import ssb_demod
+from helpers.signals import tone
 
 FS = 48_000.0
 
@@ -133,27 +135,6 @@ def test_sample_symbols_samples_the_symbol_centre(delay):
     assert np.array_equal(got[first:first + nsym - 1], sym[: nsym - 1])
 
 
-def test_cma_converges_to_the_requested_modulus():
-    """cma_equalize drives |output|^2 toward modulus (docstring). QPSK with
-    mild ISI: the converged output power sits at the modulus, and the
-    dispersion around it is small."""
-    rng = np.random.default_rng(5)
-    s = (rng.choice([1, -1], 30_000) + 1j * rng.choice([1, -1], 30_000)) / np.sqrt(2)
-    rx = np.convolve(s, [1.0, 0.3j, -0.1])[: len(s)]
-    for m in (1.0, 2.0):
-        y = S.cma_equalize(rx, num_taps=7, mu=2e-3, modulus=m).output[-5000:]
-        p = np.abs(y) ** 2
-        assert np.mean(p) == pytest.approx(m, rel=0.03), m
-        assert np.std(p) < 0.1 * m
-
-
-def test_dsss_despread_at_two_samples_per_chip():
-    code = np.where(S.lfsr_sequence(15, taps=(4, 3)) == 1, 1.0, -1.0)
-    data = np.array([1, -1, 1j], dtype=np.complex64)
-    tx = np.concatenate([d * np.repeat(code, 2) for d in data]).astype(np.complex64)
-    assert np.allclose(S.dsss_despread(tx, code, samples_per_chip=2), data, atol=1e-6)
-
-
 def test_sample_symbols_ignores_transitions_outside_the_active_mask():
     """Junk before a burst whose transitions sit half a symbol off the
     burst's (a neighbour, a decoder idling on noise) outvotes the burst's
@@ -180,12 +161,18 @@ def test_sample_symbols_ignores_transitions_outside_the_active_mask():
     assert np.count_nonzero(unmasked[k0:k0 + nsym] != sym) > 10
 
 
-def test_matched_filter_returns_the_correlation_magnitude():
-    """|corr|: a template found at any carrier phase gives the same peak."""
-    rng = np.random.default_rng(10)
-    tpl = np.exp(1j * rng.uniform(0, 2 * np.pi, 64)).astype(np.complex64)
-    for ph in (0.0, 1.0, np.pi / 2, 2.8):
-        x = np.r_[np.zeros(100), tpl * np.exp(1j * ph), np.zeros(100)].astype(np.complex64)
-        y = S.matched_filter(x, tpl)
-        assert int(np.argmax(y)) == 100
-        assert y[100] == pytest.approx(np.sum(np.abs(tpl) ** 2), rel=1e-5)
+EMPTY = np.zeros(0, dtype=np.complex64)
+
+
+def test_ssb_demod_empty_input_returns_empty_float():
+    out = ssb_demod(EMPTY, 1_000_000.0)
+    assert out.size == 0 and out.dtype == np.float64
+
+
+def test_ssb_demod_bfo_shifts_the_recovered_tone():
+    # A 2 kHz baseband tone demodulated with a +1 kHz BFO lands at 3 kHz.
+    iq = tone(2e3, 1_000_000.0, 16384)
+    audio = ssb_demod(iq, 1_000_000.0, sideband="usb", bfo_hz=1e3)
+    spec = np.abs(np.fft.rfft(audio * np.hanning(len(audio))))
+    f_peak = np.argmax(spec) * 1_000_000.0 / len(audio)
+    assert f_peak == pytest.approx(3e3, abs=1_000_000.0 / len(audio) * 2)

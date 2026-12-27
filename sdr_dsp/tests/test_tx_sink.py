@@ -12,6 +12,9 @@ import pytest
 from sdr_dsp.sinks import TXSink, LoopbackSink
 from sdr_dsp.link import ARQ, LiveLink, EventLog
 from sdr_dsp.core import build_frame, find_frames, fsk_modulate, fsk_demod
+from sdr_dsp.link.protocol import TYPE_DATA
+from sdr_dsp.link.protocol import pack_payload
+from helpers.signals import bytes_modulate, bytes_demodulate
 
 FS = 1e6
 SPS = 20
@@ -48,15 +51,6 @@ def test_loopback_clear():
 
 
 # -- LiveLink wiring (the seam genuinely drives a sink) --------------------
-
-def test_livelink_transmits_into_sink():
-    eng = ARQ(window_size=1)
-    sink = LoopbackSink(FS)
-    link = LiveLink(eng, sink, _modulate, _demodulate, station="A")
-    link.send(b"HI")
-    # sending a message should have produced a real transmission into the sink
-    assert sink.transmit_count == 1
-    assert len(sink.buffer) > 0
 
 
 def test_livelink_full_exchange_through_loopback():
@@ -128,3 +122,37 @@ def test_armed_hackrf_sink_refuses_to_pretend():
     sink._open = lambda: None
     with pytest.raises(NotImplementedError, match="bench"):
         sink.transmit(np.ones(10, dtype=np.complex64))
+
+
+def test_loopback_sink_repr():
+    sink = LoopbackSink(FS)
+    sink.transmit(np.ones(5, dtype=np.complex64))
+    assert "5 samples buffered" in repr(sink) and "1 transmits" in repr(sink)
+
+
+def test_livelink_tick_advances_and_logs(tmp_path):
+    log = EventLog()
+    eng = ARQ(window_size=1, timeout_ticks=1, max_retries=1)
+    sink = LoopbackSink(FS)
+    link = LiveLink(eng, sink, bytes_modulate, bytes_demodulate, log=log, station="A")
+    link.send(b"Q")
+    assert sink.transmit_count == 1
+    out1 = link.tick()                           # timeout -> retransmit
+    assert sink.transmit_count == 2
+    out2 = link.tick()                           # retries exhausted -> failed
+    outputs = out1 + out2
+    assert any(o[0] == "failed" for o in outputs)
+    # the app-level outcome was recorded in the log with a note
+    app = [r for r in log.records if r["dir"] == "app"]
+    assert app and "failed" in app[-1]["note"]
+
+
+def test_livelink_logs_received_frames():
+    log = EventLog()
+    eng = ARQ(window_size=1)
+    sink = LoopbackSink(FS)
+    link = LiveLink(eng, sink, bytes_modulate, bytes_demodulate, log=log, station="B")
+    payload = pack_payload(TYPE_DATA, 0, b"hello")
+    link.on_rx_iq(bytes_modulate(payload))
+    rx = [r for r in log.records if r["dir"] == "rx"]
+    assert rx and rx[-1]["type"] == "DATA" and rx[-1]["crc_ok"] is True

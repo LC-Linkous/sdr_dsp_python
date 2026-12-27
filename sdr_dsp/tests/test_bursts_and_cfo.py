@@ -1,35 +1,9 @@
-"""Tests for correlate/convolve wrappers and the burst/CFO measurements."""
+"""find_bursts and estimate_cfo (core/measure.py)."""
 
 import numpy as np
 
-from sdr_dsp.core import (correlate, convolve, find_bursts, estimate_cfo,
-                          matched_filter)
-
-
-def test_correlate_no_double_conjugation():
-    # a complex template correlated against itself peaks at its energy, real.
-    rng = np.random.default_rng(0)
-    t = (rng.standard_normal(32) + 1j * rng.standard_normal(32))
-    c = correlate(t, t, mode="valid")
-    # peak magnitude == sum|t|^2 (no double-conjugation destroying it)
-    assert abs(np.abs(c)[0] - np.sum(np.abs(t) ** 2)) < 1e-6
-
-
-def test_convolve_matches_numpy():
-    a = np.array([1, 2, 3], dtype=float)
-    b = np.array([0, 1, 0.5], dtype=float)
-    assert np.allclose(convolve(a, b), np.convolve(a, b))
-
-
-def test_matched_filter_uses_correlate_correctly():
-    # the matched filter and a manual correlate should agree on peak location
-    rng = np.random.default_rng(1)
-    t = (rng.standard_normal(64) + 1j * rng.standard_normal(64)).astype(
-        np.complex64)
-    t /= np.linalg.norm(t)
-    sig = np.zeros(2000, dtype=np.complex64)
-    sig[800:864] = t * 10
-    assert abs(int(np.argmax(matched_filter(sig, t))) - 800) <= 2
+from sdr_dsp.core import (find_bursts, estimate_cfo)
+import pytest
 
 
 def test_find_bursts_single():
@@ -59,6 +33,7 @@ def test_find_bursts_min_len():
 
 def test_find_bursts_empty():
     assert find_bursts(np.zeros(100, dtype=np.complex64)) == []
+    assert find_bursts(np.zeros(0, dtype=np.complex64)) == []
 
 
 def test_estimate_cfo_finds_offset():
@@ -112,3 +87,24 @@ def test_find_bursts_automatic_threshold_is_halfway_floor_to_peak():
     env[500:600] = 0.7
     env[900:1000] = 0.5
     assert find_bursts(env.astype(np.complex64)) == [(100, 200), (500, 600)]
+
+
+EMPTY = np.zeros(0, dtype=np.complex64)
+
+
+FS = 1_000_000.0
+
+
+def test_estimate_cfo_empty_is_zero():
+    assert estimate_cfo(EMPTY, FS) == 0.0
+
+
+def test_estimate_cfo_does_not_depend_on_the_tone_phase():
+    from sdr_dsp.core import estimate_cfo
+    fs = 1e6
+    # on a bin of the 8192-point segments, so every segment sees the same
+    # phase: a real-part spectrum would vanish at ph = pi/2
+    f0 = 100 * fs / 8192
+    for ph in (0.0, 1.7, 2.4, -2.4, np.pi / 2):     # pi/2: Re(X) = 0 at the tone
+        x = np.exp(1j * (2 * np.pi * f0 * np.arange(65_536) / fs + ph))
+        assert estimate_cfo(x, fs) == pytest.approx(f0, abs=fs / 8192)

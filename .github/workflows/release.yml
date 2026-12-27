@@ -3,15 +3,16 @@
 # To release:
 #   1. set `version` in sdr_dsp/pyproject.toml and add that version's section
 #      to CHANGELOG.md; commit and push, and let the Tests workflow go green
-#   2. git tag v0.3.0 && git push origin v0.3.0
+#   2. git tag v1.0.0 && git push origin v1.0.0
 #
 # Authentication is PyPI trusted publishing, so there is no API token to
 # store. One-time setup on pypi.org (Publishing -> add a publisher): owner
 # LC-Linkous, repository sdr_dsp_python, workflow release.yml, environment
 # pypi.
 #
-# Only plain version tags (v1.2.3) start this; the data tag that holds the
-# raw captures (v0.3.0-captures) does not.
+# Only plain version tags (v1.2.3) start this. (The raw captures are not
+# published here at all: tools/fetch_sample_data.py downloads them from
+# hackrfpy's repository at tag V1.3.0.)
 
 name: release
 

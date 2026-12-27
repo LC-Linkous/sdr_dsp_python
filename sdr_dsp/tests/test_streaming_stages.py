@@ -16,6 +16,9 @@ from sdr_dsp.stream.stages import (StreamingFIR, StreamingDecimator,
                                    StreamingResampler, StreamingDeemphasis)
 from sdr_dsp.stream import Pipeline
 from sdr_dsp.sources import ArraySource
+from helpers.signals import tone
+from sdr_dsp.stream.stages import _roll_tail
+import sdr_dsp as S
 
 FS = 200_000.0
 
@@ -144,12 +147,6 @@ def test_streaming_fm_demod_matches_whole_record(fm_iq):
 def test_streaming_fm_demod_raw_radians(fm_iq):
     np.testing.assert_allclose(_run(StreamingFMDemod(), fm_iq), fm_demod(fm_iq),
                                atol=1e-9)
-
-
-def test_streaming_fm_demod_no_seam_spike(fm_iq):
-    """A missing carry shows up as one wild sample per block boundary."""
-    got = _run(StreamingFMDemod(FS, 20e3), fm_iq)
-    assert np.max(np.abs(got)) < 2.0     # message peaks ~1.3 of deviation
 
 
 # --- resampler ------------------------------------------------------------
@@ -327,3 +324,95 @@ def test_streaming_psd_drains_every_complete_frame_per_call():
     for _ in range(50):
         stage(x[:65536])
     assert stage._buf.size < 1024
+
+
+def test_streaming_fir_rejects_bad_taps():
+    with pytest.raises(ValueError, match="non-empty 1-D"):
+        StreamingFIR([])
+    with pytest.raises(ValueError, match="non-empty 1-D"):
+        StreamingFIR(np.ones((2, 2)))
+
+
+def test_streaming_decimator_rejects_factor_below_one():
+    with pytest.raises(ValueError, match="factor"):
+        StreamingDecimator(0)
+
+
+def test_streaming_resampler_rejects_nonpositive_ratio():
+    with pytest.raises(ValueError, match="up and down"):
+        StreamingResampler(0, 2)
+    with pytest.raises(ValueError, match="up and down"):
+        StreamingResampler(2, 0)
+
+
+def test_decimator_reset_restarts_phase():
+    dec = StreamingDecimator(4)
+    x = np.arange(6, dtype=np.complex64)
+    dec(x)                                           # consumes 6 -> skip 2 next
+    dec.reset()
+    out = dec(np.arange(8, dtype=np.complex64))
+    assert list(out.real) == [0, 4]                  # starts at 0 again
+
+
+EMPTY = np.zeros(0, dtype=np.complex64)
+
+
+def test_mixer_reset_restarts_lo_phase():
+    mix = StreamingMixer(1_000_000.0, 100e3)
+    block = np.ones(256, dtype=np.complex64)
+    first = mix(block)
+    mix(block)                                       # advances the LO
+    mix.reset()
+    again = mix(block)
+    assert np.allclose(first, again)
+    assert mix(EMPTY).size == 0                      # empty block passes through
+
+
+def test_fm_demod_reset_drops_carried_sample():
+    dem = StreamingFMDemod(deviation_hz=75e3, sample_rate=1_000_000.0)
+    dem(tone(10e3, 1_000_000.0, 64))
+    dem.reset()
+    # after reset the first block has nothing to difference against: a
+    # one-sample block yields no output rather than a bogus phase step
+    assert dem(tone(10e3, 1_000_000.0, 1)).size == 0
+    assert dem(tone(10e3, 1_000_000.0, 1)).size == 1             # now primed
+
+
+def test_deemphasis_reset_and_empty_block():
+    de = StreamingDeemphasis(1_000_000.0)
+    step = np.ones(32)
+    a = de(step)
+    de(step)
+    de.reset()
+    b = de(step)
+    assert np.allclose(a, b)
+    assert de(np.zeros(0)).size == 0
+
+
+def test_resampler_reset_matches_fresh_instance():
+    r1 = StreamingResampler(3, 2)
+    r2 = StreamingResampler(3, 2)
+    x = tone(20e3, 1_000_000.0, 600)
+    r1(x)
+    r1.reset()
+    assert np.allclose(r1(x), r2(x))
+
+
+def test_resampler_flush_pass_through_and_untouched():
+    # 1:1 is a pass-through with no filter -- flush has nothing to add
+    r = StreamingResampler(2, 2)
+    assert r.flush().size == 0
+    # never fed: nothing buffered either
+    assert StreamingResampler(3, 2).flush().size == 0
+
+
+def test_roll_tail_zero_length_history():
+    tail = np.zeros(0, dtype=np.complex64)
+    assert _roll_tail(tail, np.ones(4, dtype=np.complex64)) is tail
+
+
+def test_streaming_stages_validate_like_their_functions():
+    with pytest.raises(TypeError, match="real audio"):
+        S.stream.StreamingDeemphasis(48_000)(np.ones(8, np.complex64))
+    with pytest.raises(ValueError, match="sample_rate"):
+        S.stream.StreamingMixer(0, 1e3)

@@ -1,8 +1,9 @@
 # Contributing to sdr_dsp_python
 
-Thanks for your interest. This is a project built for
-experimental and educational purposes, and it's still pre-1.0 — the API can
-change between minor versions.
+Thanks for your interest. This is a project built for experimental and
+educational purposes. Since 1.0.0 the public API follows semantic versioning
+(see the top of [`CHANGELOG.md`](CHANGELOG.md)), so a change that renames or
+breaks a public function waits for a major version.
 
 ## Issues and pull requests
 
@@ -23,8 +24,8 @@ one asks for what I actually need.
    the same ones.
 
 That's it — no CLA and no sign-off. This is a single-maintainer project
-worked on in spare time, so reviews may take a while, and the project is
-still pre-1.0, so a PR may need a rebase if the code moved underneath it.
+worked on in spare time, so reviews may take a while, and a PR may need a
+rebase if the code moved underneath it.
 
 **Please fork freely**, too. The license permits it and you don't need my
 permission.
@@ -174,10 +175,6 @@ references for each side.
 Everything in the core is verified either against scipy as an oracle or against
 a synthetic signal with known ground truth. `tests/helpers/signals.py` holds the
 generators.
-
-## Code of conduct
-
-Participation is governed by the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## License
 

@@ -82,9 +82,17 @@ def test_offset_and_count_under_streaming(ramp_file):
 def test_blocks_after_iq_loaded_uses_memory(ramp_file):
     path, n = ramp_file
     src = FileSource(path, block_size=50_000)
-    _ = src.iq                      # force the in-memory path
-    blocks = list(src.blocks())     # should slice memory, not re-read
-    assert np.concatenate(blocks).shape[0] == n
+    expected = src.iq.copy()        # force the in-memory path
+    # change the file underneath: blocks() must slice the loaded array, not
+    # read the file again
+    folder = os.path.dirname(path)
+    data = next(os.path.join(folder, f) for f in os.listdir(folder)
+                if not f.endswith(".sigmf-meta"))
+    with open(data, "r+b") as f:
+        f.write(b"\x00" * 4096)
+    blocks = list(src.blocks())
+    assert len(blocks) == 4
+    np.testing.assert_array_equal(np.concatenate(blocks), expected)
 
 
 def test_read_streams_from_offset(ramp_file):

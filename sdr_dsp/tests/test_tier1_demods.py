@@ -4,19 +4,8 @@ differential PSK. Each verified on synthetic ground truth.
 
 import numpy as np
 
-from sdr_dsp.core import (dsb_sc_demod, cw_decode, nask_slice,
-                          fsk_demod_nlevel, dbpsk_demod, dqpsk_demod)
-
-
-def test_dsb_sc_recovers_message():
-    fs = 1e6
-    t = np.arange(20000) / fs
-    msg = np.cos(2 * np.pi * 3000 * t)
-    dsb = msg.astype(np.complex64)
-    rec = dsb_sc_demod(dsb, fs)
-    spec = np.abs(np.fft.rfft(rec * np.hanning(len(rec))))
-    peak = np.fft.rfftfreq(len(rec), 1 / fs)[np.argmax(spec)]
-    assert abs(peak - 3000) < 50
+from sdr_dsp.core import (cw_decode, nask_slice,
+                          fsk_demod_nlevel, dbpsk_demod)
 
 
 def _morse_bits(pattern, spb):
@@ -30,11 +19,6 @@ def _morse_bits(pattern, spb):
         if ci < len(chars) - 1:
             out += [0, 0, 0]
     return np.repeat(out, spb).astype(np.uint8)
-
-
-def test_cw_decodes_sos():
-    bits = _morse_bits("... --- ...", 100)
-    assert cw_decode(bits, 100) == "SOS"
 
 
 def test_cw_decodes_word():
@@ -75,36 +59,9 @@ def test_fsk_nlevel_four():
     assert rec == syms_in
 
 
-def test_dbpsk_ignores_phase_offset():
-    bits_in = [1, 0, 1, 1, 0, 0, 1, 0]
-    phase = 0
-    sym = []
-    for b in bits_in:
-        if b:
-            phase += np.pi
-        sym.append(np.exp(1j * phase))
-    sym = np.array(sym, dtype=np.complex64) * np.exp(1j * 0.9)  # offset
-    bits, _ = dbpsk_demod(sym)
-    assert list(bits) == bits_in[1:]   # differential -> n-1 bits
-
-
 def test_dbpsk_too_short():
     bits, soft = dbpsk_demod(np.array([1 + 0j], dtype=np.complex64))
     assert len(bits) == 0
-
-
-def test_dqpsk_ignores_phase_offset():
-    sym_bits = [(0, 0), (0, 1), (1, 1), (1, 0), (0, 1)]
-    step = {(0, 0): 0, (0, 1): np.pi/2, (1, 1): np.pi, (1, 0): -np.pi/2}
-    phase = 0
-    syms = [1 + 0j]
-    for b in sym_bits:
-        phase += step[b]
-        syms.append(np.exp(1j * phase))
-    syms = np.array(syms, dtype=np.complex64) * np.exp(1j * 0.6)
-    bits, _ = dqpsk_demod(syms)
-    expected = [bit for pair in sym_bits for bit in pair]
-    assert list(bits) == expected
 
 
 def test_fsk_nlevel_smoothing_recovers_noisy_symbols():
@@ -148,3 +105,23 @@ def test_fsk_nlevel_smoothing_default_is_exact_passthrough():
     c = fsk_demod_nlevel(iq, fs, n_levels=4, smooth_samples=1)  # <=1 = off
     np.testing.assert_array_equal(a, b)
     np.testing.assert_array_equal(a, c)
+
+
+def test_cw_decode_word_gap_inserts_space():
+    # "E E" = dit, letter gap (3 units), dit, WORD gap (7 units), dit -> "EE E".
+    sps = 4
+    units = [1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1]
+    bits = np.repeat(np.array(units, dtype=np.uint8), sps)
+    bits = np.concatenate([np.zeros(sps * 3, np.uint8), bits,
+                           np.zeros(sps * 3, np.uint8)])
+    assert cw_decode(bits, sps) == "EE E"
+
+
+EMPTY = np.zeros(0, dtype=np.complex64)
+
+
+FS = 1_000_000.0
+
+
+def test_fsk_demod_nlevel_empty():
+    assert fsk_demod_nlevel(EMPTY, FS).size == 0

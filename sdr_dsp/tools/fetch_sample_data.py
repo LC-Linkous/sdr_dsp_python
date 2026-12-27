@@ -1,16 +1,19 @@
-"""Fetch the large raw captures that live in release assets, not in git.
+"""Fetch the large raw captures, which are not in this repository's git.
 
-`sample_data/hackrf_one/` holds SigMF sidecars for two 80 MB ci8 captures
-whose payloads are distributed as GitHub release assets (see
-sample_data/README.md). This script downloads each payload next to its sidecar
-and verifies it against the `sdr_dsp:sha256` the sidecar already carries, so a
-truncated or substituted download cannot pass. A payload that is present and
-verifies is left alone.
+`sample_data/hackrf_one/` holds SigMF sidecars for two 80 MB ci8 captures.
+The payloads are the same recordings that hackrfpy keeps in its own
+repository (`hackrfpy/tests/fm_reference/`), so they are downloaded from
+there, pinned to a tag, rather than stored twice. Keeping 160 MB of binaries
+out of this repository keeps every clone of it small (see
+sample_data/README.md). This script downloads each payload next to its
+sidecar and verifies it against the `sdr_dsp:sha256` the sidecar already
+carries, so a truncated, substituted or changed file cannot pass. A payload
+that is present and verifies is left alone.
 
 Usage (from sdr_dsp/):
     uv run python tools/fetch_sample_data.py                 # everything in hackrf_one/
     uv run python tools/fetch_sample_data.py --only fm_98.1MHz_8Msps
-    uv run python tools/fetch_sample_data.py --release v0.3.0-captures
+    uv run python tools/fetch_sample_data.py --ref V1.3.0    # another hackrfpy tag/commit
     uv run python tools/fetch_sample_data.py --base-url file:///mnt/mirror/   # any URL prefix
     uv run python tools/fetch_sample_data.py --check         # verify only, download nothing
 
@@ -32,11 +35,14 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 SAMPLE_DIR = HERE.parent / "sample_data" / "hackrf_one"
 
-# Where the payloads live. The release tag is the one knob that changes when
-# captures are re-published; the pattern is GitHub's for release assets.
-REPO = "LC-Linkous/sdr_dsp_python"
-DEFAULT_RELEASE = "v0.3.0-captures"
-RELEASE_URL = "https://github.com/{repo}/releases/download/{release}/"
+# Where the payloads live: hackrfpy's repository, at a fixed tag. V1.3.0
+# (commit fe5c96f) holds byte-identical copies of both captures; the sidecars'
+# sha256 values are checked on every download, so even if the tag were moved,
+# a changed file would be refused rather than installed.
+SOURCE_REPO = "LC-Linkous/hackRF_python"
+SOURCE_DIR = "hackrfpy/tests/fm_reference"
+DEFAULT_REF = "V1.3.0"
+SOURCE_URL = "https://raw.githubusercontent.com/{repo}/{ref}/{path}/"
 
 
 def sha256_of(path: Path, chunk: int = 1 << 20) -> str:
@@ -104,7 +110,11 @@ def download(url: str, dest: Path, sha: str, quiet: bool = False) -> None:
         if got != sha:
             raise FetchError(f"sha256 mismatch after download\n"
                              f"  expected {sha}\n  got      {got}\n"
-                             "  (wrong release tag, or a changed asset); nothing installed")
+                             "  (wrong --ref, or the file changed at the source); "
+                             "nothing installed")
+        # mkstemp makes the temp file private (0600); give the installed
+        # payload ordinary read permissions like any other file in the clone
+        tmp.chmod(0o644)
         shutil.move(str(tmp), str(dest))
     finally:
         if tmp.exists():
@@ -113,11 +123,11 @@ def download(url: str, dest: Path, sha: str, quiet: bool = False) -> None:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--release", default=DEFAULT_RELEASE,
-                    help=f"GitHub release tag holding the assets (default {DEFAULT_RELEASE})")
+    ap.add_argument("--ref", default=DEFAULT_REF,
+                    help=f"hackrfpy tag or commit to download from (default {DEFAULT_REF})")
     ap.add_argument("--base-url", default=None,
                     help="URL prefix the payload file names are appended to; "
-                         "overrides --release (any scheme urllib accepts, incl. file://)")
+                         "overrides --ref (any scheme urllib accepts, incl. file://)")
     ap.add_argument("--only", default=None, metavar="STEM",
                     help="fetch one capture by sidecar stem, e.g. fm_98.1MHz_8Msps")
     ap.add_argument("--sample-dir", type=Path, default=SAMPLE_DIR,
@@ -127,7 +137,7 @@ def main(argv=None) -> int:
     ap.add_argument("-q", "--quiet", action="store_true")
     args = ap.parse_args(argv)
 
-    base = args.base_url or RELEASE_URL.format(repo=REPO, release=args.release)
+    base = args.base_url or SOURCE_URL.format(repo=SOURCE_REPO, ref=args.ref, path=SOURCE_DIR)
     if not base.endswith("/"):
         base += "/"
 

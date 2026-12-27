@@ -9,6 +9,78 @@ that have hooks, but have not been implemented yet.
 
 
 
+## 2026-12-27 — Pre-1.0 audit: duplicated code, redundant tests; version 1.0.0
+
+**Library.** A clone scan found almost no copied text (only the intentional
+`__all__` re-export lists). Six places repeated a computation in different
+words; each now has one implementation, with outputs checked against a
+before-and-after fingerprint (identical, bar one dB reading in the 11th
+decimal place):
+- `measure.py`: `fm_pilot_excess_db` and `estimate_fm_cfo` each carried the
+  same FM channelizer (lowpass at 120 kHz, decimate to ~500 kS/s) and an
+  inline phase discriminator. Now one private `_fm_channel` and
+  `instantaneous_frequency`.
+- `capture_health` and `estimate_cfo` hand-rolled the averaged periodogram
+  that `psd()` computes; they now call it.
+- The analytic signal (Hilbert by FFT) was written twice, in
+  `fm_stereo_decode` and `ssb_modulate`; now `core.util.analytic_signal`,
+  tested against `scipy.signal.hilbert` at odd and even lengths.
+- Four string options were checked by hand instead of `_validate.one_of`.
+  `ssb_demod` accepted "USB" while `ssb_modulate` refused it; both now take
+  lowercase only, like every other string option.
+- The `_get_window` alias and a comment claiming de-emphasis was the only
+  runtime use of scipy filtering are gone.
+
+**Tests.** Two independent reviews read every test against its neighbours.
+Each claimed duplicate was confirmed by reading both tests, and the
+reorganisation was checked against line-and-branch coverage:
+- About 60 tests deleted as exact duplicates or subsumed by a stronger test.
+  A few lines unique to them (dtype checks, RRC symmetry, an empty-input
+  case) were folded into the test that stayed.
+- About 150 tests moved from grab-bag files into the file for the module
+  they test. `test_core_edges`, `test_dsp_additions`,
+  `test_stream_sources_edges`, `test_io_link_edges` and `test_promoted` are
+  gone. New: `test_coding`, `test_equalize`, `test_iq_correction`,
+  `test_squelch`. `test_detect_extra` is now `test_bursts_and_cfo` and
+  `test_collection_fixes` is now `test_collect_dev_data`. `test_regressions`
+  keeps its one-pinned-defect-per-test contract; only its tests without a
+  pinned defect moved.
+- Shared test helpers: eleven local copies of tone and noise generators now
+  use `tests/helpers/signals.py`, which gained `awgn`, `level_db`,
+  `fm_station` and `bytes_modulate`/`bytes_demodulate`. Ten copies of the
+  load-a-script-by-path code are one `tests/helpers/scripts.load_script`.
+- Coverage after: 74 missed lines and 76 missed branches, against 75 and 77
+  before. Nothing that was covered stopped being covered.
+- Weak or wrong tests fixed:
+  - the truncated-frame test computed the sync length as 128 bits and
+    passed only because the error cancelled;
+  - `estimate_symbol_rate`'s results were unpacked in the wrong order;
+  - the CRC test only checked that CRC is deterministic; it now checks the
+    published CRC-16/CCITT-FALSE value 0x29B1;
+  - a `pytest.raises` block raised its own `ValueError`;
+  - the CW word-gap test accepted any spacing; it now pins "EE E";
+  - the symbol-sync CSV test only counted lines; it now checks the header
+    and one row per symbol;
+  - the FileSource protocol test never checked FileSource;
+  - two pilot tests returned at an earlier guard than the branch they named;
+  - the DSSS processing-gain test checked 3 symbols, with roughly 75 % odds
+    of passing; it now checks chip and symbol error rates against
+    Q(1/sigma) and Q(sqrt(7)/sigma) over 4000 symbols;
+  - occupied-bandwidth, spectrogram-timing and in-memory FileSource tests
+    were made exact. The FileSource test was shown to fail when the
+    in-memory path is disabled.
+
+**Also in this change.** The code half of the 2026-12-27 captures change had
+not landed (the docs had): `fetch_sample_data.py` still pointed at a
+`v0.3.0-captures` release. It is applied here, with its tests and the
+`bench_session` flat-band diagnostics. The Code of Conduct links are removed
+along with the file.
+
+**Version 1.0.0.** CHANGELOG defines the public API (the `__all__` of
+`sdr_dsp` and its subpackages) and the semver promise. The "pre-1.0" wording
+is gone from the READMEs and CONTRIBUTING. The PyPI classifier stays
+"4 - Beta": the transmit path has still not been run over a real channel.
+
 ## 2026-12-27 — Repository README: usage examples and figures
 
 - The repository `README.md` (the GitHub landing page) now has the badges

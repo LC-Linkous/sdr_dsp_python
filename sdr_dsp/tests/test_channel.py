@@ -12,17 +12,13 @@ import pytest
 from sdr_dsp.core import (apply_channel, add_noise, add_cfo, add_delay,
                           estimate_cfo, build_frame, find_frames,
                           fsk_modulate, fsk_demod)
-
-
-def _tone(fs=1e6, n=50000):
-    return np.exp(2j * np.pi * 0.05 * fs * np.arange(n) / fs).astype(
-        np.complex64)
+from helpers.signals import tone
 
 
 # -- no-op default ----------------------------------------------------------
 
 def test_channel_noop_by_default():
-    sig = _tone()
+    sig = tone(0.05 * 1e6, 1e6, 50000)
     assert np.array_equal(apply_channel(sig), sig)
 
 
@@ -34,7 +30,7 @@ def test_empty_input():
 
 @pytest.mark.parametrize("target", [20, 10, 3, 0])
 def test_snr_is_accurate(target):
-    sig = _tone()
+    sig = tone(0.05 * 1e6, 1e6, 50000)
     noisy = apply_channel(sig, snr_db=target, seed=0)
     noise = noisy - sig
     measured = 10 * np.log10(np.mean(np.abs(sig) ** 2)
@@ -43,16 +39,10 @@ def test_snr_is_accurate(target):
 
 
 def test_noise_is_reproducible_with_seed():
-    sig = _tone()
+    sig = tone(0.05 * 1e6, 1e6, 50000)
     a = apply_channel(sig, snr_db=10, seed=42)
     b = apply_channel(sig, snr_db=10, seed=42)
     assert np.array_equal(a, b)
-
-
-def test_add_noise_standalone():
-    sig = _tone()
-    out = add_noise(sig, 10, rng=np.random.default_rng(0))
-    assert out.shape == sig.shape and not np.array_equal(out, sig)
 
 
 # -- CFO accuracy -----------------------------------------------------------
@@ -60,7 +50,7 @@ def test_add_noise_standalone():
 @pytest.mark.parametrize("cfo", [10e3, 27e3, -15e3])
 def test_cfo_is_accurate(cfo):
     fs = 1e6
-    sig = _tone(fs)
+    sig = tone(0.05 * fs, fs, 50000)
     base = estimate_cfo(sig, fs)
     after = estimate_cfo(apply_channel(sig, sample_rate=fs, cfo_hz=cfo), fs)
     assert abs((after - base) - cfo) < fs / 1024
@@ -68,12 +58,12 @@ def test_cfo_is_accurate(cfo):
 
 def test_cfo_requires_sample_rate():
     with pytest.raises(ValueError):
-        apply_channel(_tone(), cfo_hz=1e3)      # no sample_rate
+        apply_channel(tone(0.05 * 1e6, 1e6, 50000), cfo_hz=1e3)      # no sample_rate
 
 
 def test_add_cfo_standalone():
     fs = 1e6
-    sig = _tone(fs)
+    sig = tone(0.05 * fs, fs, 50000)
     shifted = add_cfo(sig, fs, 10e3)
     assert abs((estimate_cfo(shifted, fs) - estimate_cfo(sig, fs)) - 10e3) \
         < fs / 1024
@@ -97,7 +87,7 @@ def test_negative_delay_advances():
 
 
 def test_delay_zero_is_noop():
-    x = _tone(n=1000)
+    x = tone(0.05 * 1e6, 1e6, 1000)
     assert np.array_equal(add_delay(x, 0), x)
 
 
@@ -154,19 +144,6 @@ def test_packet_lost_or_flagged_at_low_snr():
     assert n_bad > 0, f"no corrupt frames seen ({n_found} found) -- raise the noise"
 
 
-def test_corrupt_payload_is_flagged_not_dropped():
-    # the same guarantee without the channel: flip one payload bit in an
-    # otherwise perfect frame; the frame is FOUND (sync intact) and crc_ok is
-    # False, so a link layer can NAK it rather than never hearing about it
-    frame = build_frame(b"CQ DE SDR").copy()
-    payload_bit = 32 + 16 + 8 + 3            # preamble + sync + length byte + 3
-    frame[payload_bit] ^= 1
-    found = find_frames(frame)
-    assert len(found) == 1
-    assert not found[0]["crc_ok"]
-    assert found[0]["payload"] != b"CQ DE SDR"
-
-
 # --- mutation audit 2026-12-24 ----------------------------------------------
 def test_apply_channel_applies_phase_alone_and_scale_alone():
     sig = np.ones(16, np.complex64)
@@ -185,3 +162,21 @@ def test_add_noise_snr_is_relative_to_mean_power_of_any_signal():
     out = add_noise(sig, 10.0, rng=np.random.default_rng(12))
     p_sig = np.mean(np.abs(sig) ** 2)
     assert np.mean(np.abs(out - sig) ** 2) == pytest.approx(p_sig / 10, rel=0.01)
+
+
+EMPTY = np.zeros(0, dtype=np.complex64)
+
+
+def test_add_noise_passes_empty_and_silent_input_through():
+    assert add_noise(EMPTY, 10.0).size == 0
+    silent = np.zeros(64, dtype=np.complex64)
+    out = add_noise(silent, 10.0)
+    assert out is not None and np.all(out == 0)   # no power -> nothing to scale
+
+
+FS = 1_000_000.0
+
+
+def test_add_cfo_empty_input():
+    out = add_cfo(EMPTY, FS, 1e3)
+    assert out.size == 0 and out.dtype == np.complex64

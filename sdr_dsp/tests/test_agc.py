@@ -118,11 +118,6 @@ def test_digital_silence_holds_gain_and_never_produces_nan():
     assert abs(adjusted[-1]) == pytest.approx(1.0, rel=0.1)   # tracks again
 
 
-def test_invalid_mode_raises():
-    with pytest.raises(ValueError):
-        agc(np.ones(10, dtype=np.complex64), mode="bogus")
-
-
 def test_max_gain_ceiling_holds():
     # during near-silence, gain would run away; the ceiling must hold it
     silent = (0.001 * np.exp(2j * np.pi * 0.05 * np.arange(10000))).astype(

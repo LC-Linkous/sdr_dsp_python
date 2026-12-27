@@ -8,6 +8,8 @@ from scipy import signal as sig
 
 from sdr_dsp.core import resample
 from helpers.signals import tone
+import sdr_dsp as S
+from helpers.signals import awgn
 
 
 @pytest.mark.parametrize("up,down", [(3, 2), (1, 8), (5, 1), (48, 125)])
@@ -43,18 +45,6 @@ def test_resample_accepts_integral_floats_and_numpy_ints():
     a = resample.resample_poly(x, 3, 2)
     assert np.array_equal(resample.resample_poly(x, 3.0, 2.0), a)
     assert np.array_equal(resample.resample_poly(x, np.int64(3), np.int32(2)), a)
-
-
-def test_resample_matches_scipy_steady_state():
-    # our resampler should track scipy's in the middle (edges differ by design)
-    fs = 48_000
-    x = tone(1000, fs, 4800)
-    ours = resample.resample_poly(x, 3, 2)
-    ref = sig.resample_poly(x, 3, 2)
-    m = min(len(ours), len(ref))
-    a, b = ours[100:m - 100], ref[100:m - 100]
-    corr = np.abs(np.vdot(a, b)) / (np.linalg.norm(a) * np.linalg.norm(b))
-    assert corr > 0.999
 
 
 def test_decimate_reduces_rate():
@@ -164,3 +154,48 @@ def test_polyphase_equals_direct_form(up, down, n, cplx):
     assert got.shape == ref.shape
     assert got.dtype == ref.dtype
     np.testing.assert_allclose(got, ref, rtol=0, atol=1e-5 if cplx else 1e-12)
+
+
+# ------------------------------------------------------------ resamplers
+@pytest.mark.parametrize("ratio", [0.853333, 1.37, 2.048 / 2.4 * 3])
+def test_fractional_resampler_against_the_analytic_tone(ratio):
+    fs, n, f = 1.0, 20_000, 0.06                       # f < fs/8
+    x = tone(f, fs, n)
+    y = S.resample_fractional(x, ratio, antialias=False)
+    t = np.arange(len(y)) / ratio
+    ref = np.exp(2j * np.pi * f * t)
+    core = slice(10, len(y) - 10)
+    err_db = 10 * np.log10(np.mean(np.abs(y[core] - ref[core]) ** 2))
+    assert err_db < -50, err_db
+    assert len(y) == int(np.floor((n - 1) * ratio)) + 1
+
+
+def test_fractional_decimation_antialiases():
+    fs, n = 1.0, 40_000
+    x = tone(0.45, fs, n)                             # above the new Nyquist (0.25)
+    y = S.resample_fractional(x, 0.5)
+    assert 20 * np.log10(np.sqrt(np.mean(np.abs(y[200:-200]) ** 2))) < -40
+
+
+def test_cic_decimator_response():
+    fs, r, stages = 1.0, 16, 3
+    dc = S.cic_decimate(np.ones(4000, np.complex64), r, stages)
+    assert np.allclose(dc[10:], 1.0, atol=1e-6)
+    null = S.cic_decimate(tone(fs / r, fs, 64_000), r, stages)        # output-rate alias
+    assert 20 * np.log10(np.abs(null[20:]).max() + 1e-30) < -100
+    droop = S.cic_decimate(tone(fs / r / 4, fs, 64_000), r, stages)
+    assert 20 * np.log10(np.abs(droop[20:]).mean()) == pytest.approx(-2.7, abs=0.1)
+    # identical to the explicit boxcar^N FIR
+    x = awgn(np.random.default_rng(19), 8000, 1.0)
+    k = np.ones(r) / r
+    kern = np.convolve(np.convolve(k, k), k)
+    assert np.allclose(S.cic_decimate(x, r, stages), np.convolve(x, kern)[: len(x)][r - 1::r],
+                       atol=1e-5)
+
+
+def test_fractional_decimation_passes_in_band_content():
+    """The anti-alias filter (cutoff 0.45 * ratio) must not touch content well
+    inside the new band."""
+    x = tone(0.08, 1.0, 40_000)
+    y = S.resample_fractional(x, 0.5)
+    assert 20 * np.log10(np.sqrt(np.mean(np.abs(y[200:-200]) ** 2))) == pytest.approx(0, abs=0.05)

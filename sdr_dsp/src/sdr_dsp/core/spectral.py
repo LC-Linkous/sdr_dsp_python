@@ -47,8 +47,6 @@ def get_window(window: str | np.ndarray | None, n: int) -> np.ndarray:
     return table[window](n)
 
 
-# internal callers predate the public name; keep the alias
-_get_window = get_window
 
 
 def psd(
@@ -96,8 +94,7 @@ def psd(
     occupied_bandwidth, snr_db -- confidently wrong on short inputs.)
     """
     _v.positive("sample_rate", sample_rate)
-    if scaling not in ("density", "dbfs"):
-        raise ValueError(f"scaling must be 'density' or 'dbfs', got {scaling!r}")
+    _v.one_of("scaling", scaling, ("density", "dbfs"))
     _v.one_of("average", average, ("mean", "max", "min", "median"))
     iq = np.asarray(iq)
     nfft = _v.positive_int("nfft", nfft)
@@ -105,7 +102,7 @@ def psd(
         raise ValueError(
             f"psd needs at least one full frame: len(iq)={len(iq)} < nfft={nfft}. "
             "Use a smaller nfft or pad the signal.")
-    win = _get_window(window, nfft).astype(np.float64)
+    win = get_window(window, nfft).astype(np.float64)
     win_power = np.sum(win ** 2)  # for power normalization
 
     nframes = len(iq) // nfft
@@ -158,7 +155,7 @@ def spectrogram(
         # overlap=1 would mean a hop of zero samples (it used to be clamped
         # to a hop of 1: one spectrum row per input sample)
         raise ValueError(f"overlap must be in [0, 1), got {overlap!r}")
-    win = _get_window(window, nfft).astype(np.float64)
+    win = get_window(window, nfft).astype(np.float64)
     win_power = np.sum(win ** 2)
     hop = max(1, int(nfft * (1.0 - overlap)))
 

@@ -14,6 +14,8 @@ import pytest
 from sdr_dsp.core import (GainStage, fm_pilot_excess_db,
                           hackrf_gain_model, rtlsdr_gain_model,
                           search_gain_model)
+from sdr_dsp.core.gain_search import GainModel
+from helpers.signals import fm_station
 
 FS = 2_000_000
 
@@ -68,10 +70,7 @@ class MockTuner:
         self.floor = float(floor)
         rng = np.random.default_rng(seed)
         n = int(FS * 0.06)
-        t = np.arange(n) / FS
-        msg = 0.6 * np.sin(2 * np.pi * 500 * t) + 0.09 * np.sin(
-            2 * np.pi * 19_000 * t)
-        self._clean = np.exp(2j * np.pi * 75e3 * np.cumsum(msg) / FS)
+        self._clean = fm_station(FS, n)
         self._noise = (rng.standard_normal(n) + 1j * rng.standard_normal(n)
                        ) / np.sqrt(2)
         self._floor = (rng.standard_normal(n) + 1j * rng.standard_normal(n)
@@ -133,45 +132,6 @@ def test_single_knob_probes_stay_on_grid():
         assert s["gain"] in steps
 
 
-# ---------------------------------------------------------------------------
-# 3. the SAME engine drives the multi-stage HackRF model directly
-# ---------------------------------------------------------------------------
-class _HackRFish:
-    """SNR depends on the front end (amp+LNA); the VGA amplifies signal and
-    receiver noise together -- the property search_gain exists to respect."""
-
-    def __init__(self, antenna_counts, seed=2):
-        self.ant = float(antenna_counts)
-        rng = np.random.default_rng(seed)
-        n = int(FS * 0.06)
-        t = np.arange(n) / FS
-        msg = 0.6 * np.sin(2 * np.pi * 500 * t) + 0.09 * np.sin(
-            2 * np.pi * 19_000 * t)
-        self._clean = np.exp(2j * np.pi * 75e3 * np.cumsum(msg) / FS)
-        self._noise = (rng.standard_normal(n) + 1j * rng.standard_normal(n)
-                       ) / np.sqrt(2)
-
-    def probe(self, lna, vga, amp):
-        g_fe = 10 ** ((lna + (14 if amp else 0)) / 20)
-        g_vga = 10 ** (vga / 20)
-        sig_c = self.ant * g_fe * g_vga
-        noise_c = 1.5 * g_vga + 0.7
-        iq = (sig_c * self._clean + noise_c * self._noise) / 128.0
-        lim = 127 / 128
-        return (np.clip(iq.real, -1.0, lim)
-                + 1j * np.clip(iq.imag, -1.0, lim)).astype(np.complex64)
-
-
-def test_engine_drives_hackrf_model_weak_antenna_enables_amp():
-    radio = _HackRFish(0.05)
-    r = search_gain_model(
-        lambda s: radio.probe(s["lna"], s["vga"], s.get("amp", False)),
-        hackrf_gain_model(), quality=_quality)
-    assert r["status"] == "ok", r
-    assert r["settings"]["amp"] is True, r
-    assert 45 <= r["counts"] <= 110, r
-
-
 # -- walk on a non-uniform grid, and honest reporting (second audit) ---------
 
 def test_level_walk_does_not_stall_on_a_non_uniform_grid():
@@ -204,3 +164,73 @@ def test_reported_counts_belong_to_reported_settings():
     r = search_gain(probe)
     assert (r["vga"], r["counts"], r["status"]) == (20, 44.0, "too_weak")
     assert (r["lna"], r["vga"], r["amp"], r["counts"]) in r["probes"]
+
+
+def test_gain_model_validation_and_lookup():
+    with pytest.raises(ValueError, match="at least one stage"):
+        GainModel([])
+    model = GainModel([GainStage("vga", (0, 2, 4), "level")])
+    with pytest.raises(KeyError):
+        model.by_name("lna")
+    # no frontend stages: the grid is the single empty combination
+    assert list(model.frontend_grid()) == [{}]
+    assert model.frontend_db({}) == 0.0
+
+
+def _const_probe(counts_fn):
+    """A probe returning a real-valued record whose peak is counts_fn(settings)
+    ADC counts (full scale 128), so the search's level logic can be steered."""
+    def probe(settings):
+        c = float(counts_fn(settings))
+        return np.full(256, c / 128.0, dtype=np.complex64)
+    return probe
+
+
+def test_search_gain_skips_frontend_combos_quality_declines_to_score():
+    from sdr_dsp.core.gain_search import hackrf_gain_model, search_gain_model
+    model = hackrf_gain_model()
+    r = search_gain_model(_const_probe(lambda s: 60.0), model,
+                          quality=lambda iq: None)
+    # every combo was scored "unknown": no front-end chosen by quality, and
+    # the result reports that rather than inventing a score
+    assert r["quality_db"] is None
+    assert r["status"] == "ok"
+
+
+def test_search_gain_dead_antenna_exhausts_frontend_then_reports_too_weak():
+    from sdr_dsp.core.gain_search import hackrf_gain_model, search_gain_model
+    model = hackrf_gain_model()
+    r = search_gain_model(_const_probe(lambda s: 0.0), model,
+                          max_level_probes=60)
+    assert r["status"] == "too_weak"
+    # it did try: every front-end stage ended at its top step
+    for st in model.frontend:
+        assert r["settings"][st.name] == st.steps[-1]
+
+
+def test_search_gain_hot_but_not_clipping_backs_frontend_off():
+    from sdr_dsp.core.gain_search import hackrf_gain_model, search_gain_model
+    model = hackrf_gain_model()
+    lna = model.by_name("lna")
+
+    def counts(s):
+        # with any front-end gain the record sits above the target window
+        # (but below clip); at minimum front end it is too weak. There is no
+        # setting that satisfies the window, so the search must back the
+        # front end off and eventually give up with a definite status.
+        return 115.0 if s["lna"] > lna.steps[0] or s["amp"] else 20.0
+
+    r = search_gain_model(_const_probe(counts), model, max_level_probes=80)
+    assert r["status"] in ("too_weak", "clipping")
+    lna_trace = [p[0]["lna"] for p in r["probes"]]
+    assert max(lna_trace) > lna.steps[0]           # it escalated the LNA ...
+    i_up = lna_trace.index(max(lna_trace))
+    assert lna.steps[0] in lna_trace[i_up:]        # ... and later backed it off
+
+
+def test_search_gain_above_window_at_minimum_everything_is_clipping():
+    from sdr_dsp.core.gain_search import hackrf_gain_model, search_gain_model
+    # Even the quietest settings are hot: nothing left to turn down.
+    r = search_gain_model(_const_probe(lambda s: 115.0), hackrf_gain_model())
+    assert r["status"] == "clipping"
+    assert r["settings"] == hackrf_gain_model().min_settings()

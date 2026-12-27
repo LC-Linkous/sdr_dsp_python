@@ -12,28 +12,14 @@ These run against synthetic IQ. No radio, no sound card.
 
 from __future__ import annotations
 
-import importlib.util
-import sys
 import time
-from pathlib import Path
 
 import numpy as np
 import pytest
-
-EXAMPLE = Path(__file__).resolve().parent.parent / "examples" / "live_fm_listen.py"
-
-
-def _load():
-    # the example imports its HackRF helper from the examples/ directory
-    sys.path.insert(0, str(EXAMPLE.parent))
-    spec = importlib.util.spec_from_file_location("_live_fm_listen", EXAMPLE)
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules["_live_fm_listen"] = mod
-    spec.loader.exec_module(mod)
-    return mod
+from helpers.scripts import load_script
 
 
-lfl = _load()
+lfl = load_script("examples/live_fm_listen.py", dir_on_path=True)
 
 
 def _fm_iq(seconds=2.0, tones=(440.0, 1000.0), amp=100.0, seed=0):

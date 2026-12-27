@@ -1,26 +1,18 @@
-"""tools/fetch_sample_data.py: download release-asset payloads next to their
-sidecars and verify them against the sidecar's sdr_dsp:sha256.
+"""tools/fetch_sample_data.py: download the raw-capture payloads (from
+hackrfpy's repository at a pinned tag) next to their sidecars and verify them
+against the sidecar's sdr_dsp:sha256.
 
 Exercised entirely through file:// URLs and a temp directory, so no network
-and no 80 MB files: a "release" is a directory of small fake payloads.
+and no 80 MB files: the "source" is a directory of small fake payloads.
 """
 from __future__ import annotations
 
 import hashlib
-import importlib.util
 import json
 from pathlib import Path
 
 import pytest
-
-TOOL = Path(__file__).resolve().parent.parent / "tools" / "fetch_sample_data.py"
-
-
-def _load():
-    spec = importlib.util.spec_from_file_location("fetch_sample_data", TOOL)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
+from helpers.scripts import load_script
 
 
 def _release(tmp_path: Path, payloads: dict[str, bytes]):
@@ -40,7 +32,7 @@ def _release(tmp_path: Path, payloads: dict[str, bytes]):
 
 
 def test_fetches_missing_verifies_present_and_rejects_bad(tmp_path, capsys):
-    tool = _load()
+    tool = load_script("tools/fetch_sample_data.py")
     base, sample = _release(tmp_path, {"a": b"\x01\x02" * 5000, "b": b"\x7f\x80" * 7000})
     # first run: both missing -> fetched and verified
     assert tool.main(["--base-url", base, "--sample-dir", str(sample), "-q"]) == 0
@@ -61,7 +53,7 @@ def test_fetches_missing_verifies_present_and_rejects_bad(tmp_path, capsys):
 def test_mismatched_asset_is_not_installed(tmp_path, capsys):
     # the release serves different bytes than the sidecar hash: refuse, and
     # leave no payload behind -- a wrong-tag download must not look like success
-    tool = _load()
+    tool = load_script("tools/fetch_sample_data.py")
     base, sample = _release(tmp_path, {"a": b"good" * 1000})
     (tmp_path / "release" / "a.iq").write_bytes(b"evil" * 1000)
     assert tool.main(["--base-url", base, "--sample-dir", str(sample), "-q"]) == 1
@@ -73,7 +65,7 @@ def test_mismatched_asset_is_not_installed(tmp_path, capsys):
 def test_one_failed_capture_does_not_stop_the_others(tmp_path, capsys):
     # a sidecar with no hash and an asset with the wrong bytes are each
     # reported, and the good capture between them is still fetched
-    tool = _load()
+    tool = load_script("tools/fetch_sample_data.py")
     base, sample = _release(tmp_path, {"a": b"x" * 100, "b": b"y" * 100,
                                        "c": b"z" * 100})
     meta = json.loads((sample / "a.sigmf-meta").read_text())
@@ -89,7 +81,7 @@ def test_one_failed_capture_does_not_stop_the_others(tmp_path, capsys):
 
 
 def test_only_and_missing_url_and_sidecar_without_hash(tmp_path, capsys):
-    tool = _load()
+    tool = load_script("tools/fetch_sample_data.py")
     base, sample = _release(tmp_path, {"a": b"x" * 100, "b": b"y" * 100})
     assert tool.main(["--base-url", base, "--sample-dir", str(sample), "--only", "a", "-q"]) == 0
     assert (sample / "a.iq").exists() and not (sample / "b.iq").exists()
@@ -126,7 +118,7 @@ def test_failed_download_closes_and_removes_temp_file(tmp_path, failure):
     the cleanup unlink. Linux deletes an open file without complaint, so on
     Linux/macOS the leak is caught by counting open descriptors instead.
     """
-    tool = _load()
+    tool = load_script("tools/fetch_sample_data.py")
     dest = tmp_path / "out" / "x.iq"
     if failure == "missing_url":
         url, sha = (tmp_path / "nowhere.iq").as_uri(), "0" * 64
@@ -151,9 +143,30 @@ def test_real_sidecars_carry_hashes_and_check_mode_runs():
     # the shipped sidecars must be fetchable: each has a sha256. --check on the
     # real directory exits 0 or 1 depending on whether payloads are present,
     # but must never raise.
-    tool = _load()
+    tool = load_script("tools/fetch_sample_data.py")
     metas = tool.sidecars(tool.SAMPLE_DIR)
     assert {m.stem for m in metas} == {"fm_98.1MHz_8Msps", "fm_103.7MHz_8Msps"}
     for m in metas:
         assert len(tool.expected_sha(m)) == 64
     assert tool.main(["--check", "-q"]) in (0, 1)
+
+
+def test_default_source_is_hackrfpy_at_the_pinned_tag():
+    """The URL the tool builds by default: hackrfpy's fm_reference directory
+    at V1.3.0, raw files (they are plain git blobs, not LFS pointers)."""
+    tool = load_script("tools/fetch_sample_data.py")
+    url = tool.SOURCE_URL.format(repo=tool.SOURCE_REPO, ref=tool.DEFAULT_REF,
+                                 path=tool.SOURCE_DIR)
+    assert url == ("https://raw.githubusercontent.com/LC-Linkous/hackRF_python/"
+                   "V1.3.0/hackrfpy/tests/fm_reference/")
+
+
+def test_installed_payload_is_world_readable(tmp_path):
+    import os
+    import stat
+    if os.name == "nt":
+        pytest.skip("POSIX permission bits")
+    tool = load_script("tools/fetch_sample_data.py")
+    base, sample = _release(tmp_path, {"a": b"q" * 64})
+    assert tool.main(["--base-url", base, "--sample-dir", str(sample), "-q"]) == 0
+    assert stat.S_IMODE((sample / "a.iq").stat().st_mode) == 0o644

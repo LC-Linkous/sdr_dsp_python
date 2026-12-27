@@ -370,8 +370,7 @@ to its union bound.
 ## Contributing
 
 Bug reports, captures and pull requests are welcome; see
-[`CONTRIBUTING.md`](CONTRIBUTING.md). Participation in the project's spaces is
-governed by the [Code of Conduct](CODE_OF_CONDUCT.md).
+[`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 
 ## Licensing
@@ -380,6 +379,5 @@ Licensed under the GNU General Public License, version 2 or (at your option)
 any later version (SPDX: `GPL-2.0-or-later`). The text of version 2 is in
 [`LICENSE`](LICENSE).
 
-This software is released **AS-IS**, and there may be bugs, especially
-pre-1.0. You are responsible for operating your hardware safely and legally,
+This software is released **AS-IS**, and there may be bugs. You are responsible for operating your hardware safely and legally,
 particularly when transmitting.
