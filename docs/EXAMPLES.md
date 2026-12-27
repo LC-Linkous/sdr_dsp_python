@@ -4,7 +4,10 @@ A catalog of every script in `examples/`, grouped by what it teaches or does.
 Most run on a file or synthesize their own signal (no hardware). The
 **Needs** column flags anything beyond the library's numpy + scipy:
 
-- **plot** — matplotlib (`uv sync --extra plotting`)
+- **plot** — matplotlib (`uv sync --extra plotting`); the example is a plot
+  and stops with an install hint without it
+- **plot (opt.)** — plots only when asked (`--plot`, or by default with a
+  `--no-plot` switch); without matplotlib it still runs and prints its results
 - **audio** — sounddevice (`uv sync --extra audio`)
 - **HW** — a live HackRF + the hackrf-tools binaries (`uv sync --extra examples-hackrf`)
 - *(blank)* — runs on the library alone, on a file or a synthesized signal
@@ -30,17 +33,17 @@ The fast setup for everything: `uv sync --extra examples`.
 | `nyquist_aliasing_demo.py` | See a tone alias to the wrong frequency when undersampled — the sampling theorem made visual. | plot |
 | `dc_offset_demo.py` | The center DC spike (LO leakage) every direct-conversion SDR produces, and the one-line fix. | plot |
 | `filter_explorer.py` | "What does a filter actually do?" Shows a filter's frequency response next to a real signal's spectrum before and after. | plot |
-| `decimation_stages.py` | Why multi-stage decimation beats one big step — same result, less work, shown with timing. | plot |
+| `decimation_stages.py` | Why multi-stage decimation beats one big step — same result, less work, shown with timing. | plot (opt.) |
 | `spectrogram_chirp.py` | A frequency sweep drawn as a diagonal line in time-frequency. The satisfying one. | plot |
 | `matched_filter_demo.py` | Pull a known pattern out of heavy noise by correlation — the optimal detector, made visible. | plot |
 | `agc_demo.py` | Stabilize a fading signal with AGC — and *see* what the loop did, because the AGC hands back the exact gain it applied. | plot |
-| `resampler_benchmark.py` | The library's resampler vs scipy: speed and numerical agreement. Demonstrates the "implement it, then verify against the oracle" philosophy. | plot |
+| `resampler_benchmark.py` | The library's resampler vs scipy: speed and numerical agreement. Demonstrates the "implement it, then verify against the oracle" philosophy. | plot (opt.) |
 
 ## Spectral analysis
 
 | Example | What it does | Needs |
 |---|---|---|
-| `spectrum_analyzer.py` | A proper PSD display with noise-floor estimate and peak markers. | plot |
+| `spectrum_analyzer.py` | A proper PSD display with noise-floor estimate and peak markers; `--no-plot` prints them instead. | plot (opt.) |
 | `waterfall.py` | Offline spectrogram (time-frequency heatmap) of a recording. | plot |
 
 ## Filtering and channelization
@@ -87,11 +90,11 @@ The TX arc, in build order — each script is one phase of "the library can now 
 
 | Example | What it does | Needs |
 |---|---|---|
-| `modulate_demo.py` | Generate signals and decode them back. Proves each modulator by closing the loop — `demod(modulate(x)) == x`, entirely in software. | plot |
+| `modulate_demo.py` | Generate signals and decode them back. Proves the FM, AM, OOK, FSK, BPSK and QPSK modulators by closing the loop — `demod(modulate(x)) == x`, entirely in software. | plot (opt.) |
 | `packet_loopback.py` | Send a verifiable *packet* — `[preamble][sync][length][payload][CRC]` — through frame → modulate → channel → demod → `find_frames`, with the CRC deciding whether it survived. | |
 | `channel_sweep.py` | Send a framed packet through worsening simulated channels (SNR sweep, optional CFO) and report where the link breaks. | |
 | `two_station_link.py` | The capstone: two stations exchanging acked messages over the ARQ link protocol, with a forced frame drop showing a retransmit — all in software. `--save` records the exchange and `--replay` plays it back with no transmission (use the same `--window` for both). The template to copy for bench work. | |
-| `transmit_examples.py` | Across the sink seam: for each of OOK / FSK / BPSK / QPSK, build a real frame, modulate it, key it out through a `TXSink` (the loopback sink by default), read it back and decode it. Proves `demod(modulate(x)) == x` through the same protocol boundary a real radio sits behind. | |
+| `transmit_examples.py` | Across the sink seam: for each of OOK / FSK / BPSK / QPSK, build a real frame, modulate it, key it out through a `TXSink` (the loopback sink by default), read it back and decode it. Proves `demod(modulate(x)) == x` through the same protocol boundary a real radio sits behind. `--sink hackrf` drives the guarded HackRF sink instead (it does not key up unless armed). | |
 
 ## Measurement & detection
 
@@ -113,7 +116,7 @@ library; see §13 of [`sdr_dsp_REFERENCE.md`](sdr_dsp_REFERENCE.md).)
 
 | Example | What it does | Needs |
 |---|---|---|
-| `impairment_extraction.py` | Stamp a known impairment (I/Q imbalance, PA nonlinearity, phase noise, CFO) onto a clean signal, then recover it with the estimators; and the error-cloud centerpiece — same 16-QAM and noise under four impairments, showing the error *geometry* (not size) is the signature. With `--plot`, see the clouds. | |
+| `impairment_extraction.py` | Stamp a known impairment (I/Q imbalance, PA nonlinearity, phase noise, CFO) onto a clean signal, then recover it with the estimators; and the error-cloud centerpiece — same 16-QAM and noise under four impairments, showing the error *geometry* (not size) is the signature. With `--plot`, see the clouds. | plot (opt.) |
 
 ## Streaming
 
@@ -139,12 +142,20 @@ library; see §13 of [`sdr_dsp_REFERENCE.md`](sdr_dsp_REFERENCE.md).)
 
 ## Notes
 
-- **Every demodulation function** in the library has a unit test; most have a
-  dedicated example here. The current gaps: `psk8_demod` and `qam16_demod` are
-  tested but have no dedicated example (the recovery layer they depend on is
-  shown in `constellation_recovery.py`, and the BPSK/QPSK loop closes in
-  `modulate_demo.py`). Candidates for the next example round. See
-  `docs/sdr_dsp_REFERENCE.md` for the function-by-function map.
+- **Every demodulation function** in the library has a unit test, and every
+  digital one is also held to its theoretical bit error rate
+  (`tests/test_ber_theory.py`); most have a dedicated example here. The
+  current gaps: `psk8_demod` and `qam16_demod` have no dedicated example (the
+  recovery layer they depend on is shown in `constellation_recovery.py`, and
+  the BPSK/QPSK loop closes in `modulate_demo.py`).
+- **Not shown in any example yet** (tested, documented in the API handbook,
+  candidates for the next example round): the equalizers (`lms_equalize`,
+  `cma_equalize`), `correct_iq_imbalance`, IIR design and `notch`,
+  `frequency_response`, `squelch`, `pll`, `resample_fractional` and
+  `cic_decimate`, the coding functions (Manchester, differential, Hamming,
+  convolutional + Viterbi, scrambling), `bit_error_rate` / `ber_theory`, and
+  the newer modulators (8-PSK, 16-QAM, DBPSK, DQPSK, M-ASK, M-FSK, GFSK, MSK).
+  See `docs/sdr_dsp_REFERENCE.md` for the function-by-function map.
 - **Capture targets for the live examples:** FM broadcast (88–108 MHz) → FM
   receiver; aircraft band (~120 MHz AM) → AM receiver; ham HF → SSB/CW; 433/915
   MHz ISM → OOK/FSK/burst detection; 2.4 GHz → FHSS visualizer. The `live_*`

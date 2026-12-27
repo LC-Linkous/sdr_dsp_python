@@ -9,6 +9,82 @@ that have hooks, but have not been implemented yet.
 
 
 
+## 2026-12-27 — Repository README: usage examples and figures
+
+- The repository `README.md` (the GitHub landing page) now has a "How it
+  fits together" diagram (Mermaid, which GitHub renders), three figures and
+  six usage examples: hearing a station, checking a capture, a QPSK receive
+  chain, sending a packet, streaming, and error correction. Each example
+  was run on its own from `sdr_dsp/`; the printed results in the comments
+  are what it prints.
+- The figures are in `docs/images/` and come from
+  `sdr_dsp/tools/make_readme_figures.py`
+  (`uv run --extra plotting python tools/make_readme_figures.py`):
+  - the sample FM capture's spectrum and its demodulated composite;
+  - a QPSK constellation before and after `symbol_sync` and
+    `carrier_recovery`;
+  - measured bit error rates for QPSK, DQPSK, 8-PSK and 16-QAM against
+    the closed-form curves. Points are drawn only where at least 30 errors
+    are expected.
+- The Status section now says how the digital schemes are validated (held
+  to theory, chain tested through the channel simulator).
+- `sdr_dsp/README.md`, the PyPI description, is unchanged.
+
+## 2026-12-27 — License GPL-2.0-or-later; pull requests open
+
+- **License:** `GPL-2.0-only` becomes `GPL-2.0-or-later` (pyproject
+  `license`, README, CONTRIBUTING). The copyleft is unchanged. "Or later"
+  lets sdr_dsp be combined with GPL-3.0 software, GNU Radio among it, which
+  a GPL-2.0-only library cannot be. The `LICENSE` files keep the
+  version 2 text unchanged; the "or later" is stated in the package
+  metadata, the README and CONTRIBUTING, which is the usual arrangement.
+- **Contributions:** pull requests are now accepted.
+  - Small fixes go straight in; anything bigger is discussed in an issue
+    first.
+  - One change per PR, with a test for code changes; CI's checks are run
+    before opening it.
+  - No CLA and no sign-off: contributions come in under the project's own
+    license. That is stated in CONTRIBUTING and ticked in the new PR
+    template.
+- CODE_OF_CONDUCT, docs/README.md and the README links no longer say PRs
+  are closed.
+
+## 2026-12-26 — Raw captures come from hackrfpy's repository; bench station failures explain themselves
+
+**Where the 8 Msps captures live.** The two 80 MB recordings in
+`sample_data/hackrf_one/` (98.1 and 103.7 MHz) were going to be published as
+a release on this repository. They are the same recordings hackrfpy already
+keeps in its repository (`hackrfpy/tests/fm_reference/`). So
+`tools/fetch_sample_data.py` now downloads them from there instead, pinned to
+tag V1.3.0 (commit fe5c96f), and this repository never carries them. Binaries
+committed to git stay in every clone's history even after deletion, so this
+keeps sdr_dsp's clones small for good.
+
+- Both files at that tag were downloaded through the script and verified
+  against the sidecars' sha256: byte-identical. They are plain git blobs
+  (not LFS), served as raw files.
+- The sidecar hashes, not the tag, guarantee the bytes: a moved tag or a
+  changed file is refused, not installed.
+- `--release` is replaced by `--ref` (a hackrfpy tag or commit);
+  `--base-url` still points anywhere, including `file://` mirrors.
+- Downloads are now installed with 0644 permissions (mkstemp's 0600 was
+  carried over before).
+- Notes added to README.md, sdr_dsp/README.md, sample_data/README.md
+  (with a manual-download path), the reference doc and the release workflow
+  comment. There is no longer a "v0.3.0-captures" release to create.
+
+**Bench station failures.** A run on 2026-12-26 stopped at "95.10 MHz is not
+received", where two days earlier 95.1 MHz gave a +50 dB pilot. The report
+held nothing more, so there was no telling a weak station from a dead
+antenna. The failure now records:
+
+- the station's measured pilot and the gains it was measured at;
+- the band sweep's floor and peak;
+- the strongest stations the sweep did find.
+
+A sweep with nothing more than 10 dB above its floor says to check the
+antenna and that nothing else has the board.
+
 ## 2026-12-24 — Test audit: mutation testing the DSP core
 
 Question asked: do the tests check what the code is SUPPOSED to do, or were

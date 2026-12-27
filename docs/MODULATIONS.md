@@ -31,21 +31,21 @@ The status column is honest about what "supported" means:
 | FM | analog frequency | `fm_demod` | Supported | Phase discriminator. Broadcast, NOAA, ham. |
 | SSB (USB/LSB) | analog | `ssb_demod` | Supported | Sideband selected in frequency domain. Ham voice, marine/aviation HF. |
 | DSB-SC | analog | `dsb_sc_demod` | Supported | Both sidebands, carrier suppressed. The AM/SSB midpoint. |
-| CW / Morse | on-off (audio) | `cw_decode` | Supported | Tone + envelope + timing + lookup. Hand-keyed timing is loose; may need tuning. |
-| OOK / ASK | digital amplitude | `ook_envelope`, `ook_slice` | Supported | Key fobs, cheap ISM sensors, garage doors. Usually Manchester-coded (`manchester_decode`). |
+| CW / Morse | on-off (audio) | `cw_decode` | Supported | Takes the keyed on/off samples (tone → `ook_envelope` → `ook_slice` first), then timing + lookup. Hand-keyed timing is loose; may need tuning. |
+| OOK / ASK | digital amplitude | `ook_envelope`, `ook_slice` | Supported | Key fobs, cheap ISM sensors, garage doors. The bits are usually line-coded on top: many remotes use pulse-width coding (decoded from the pulse lengths), some sensors Manchester (`manchester_decode`). |
 | M-ASK (4-ASK…) | digital amplitude | `nask_slice` | Supported | N amplitude levels, found automatically (k-means) or passed explicitly. |
 | 2-FSK | digital frequency | `fsk_demod` | Supported | Weather stations, TPMS, IoT, POCSAG pagers. Pass `channel_bw_hz` (Carson bandwidth): without it the discriminator is ~6 dB worse. |
 | 4-FSK / CPFSK | digital frequency | `fsk_demod_nlevel` | Supported | DMR, P25, some pagers. CPFSK recovers the same way. |
 | GFSK | digital frequency | `fsk_demod` | Supported | Bluetooth, nRF24. `gfsk_modulate` transmits it. |
 | MSK / GMSK | digital frequency | `fsk_demod` | Supported | GSM, AIS. `msk_modulate`, and `gfsk_modulate` with BT 0.3 for GMSK. Protocol framing out of scope. |
-| BPSK | digital phase | `bpsk_demod` | Supported | Needs rough carrier alignment (use `carrier_recovery`). PSK31, data links. |
+| BPSK | digital phase | `bpsk_demod` | Supported | `normalize_phase` (default on) removes a constant phase offset, with a 180° ambiguity; a frequency offset needs `carrier_recovery`. PSK31, data links. |
 | QPSK | digital phase | `qpsk_demod` | Supported | Coherent; recover carrier + timing first. Gray-coded. Satellites, data links. |
-| 8-PSK | digital phase | `psk8_demod` | Supported | Coherent; 45° spacing demands good recovery and ~4 dB more SNR than QPSK. Harder on an 8-bit SDR. |
+| 8-PSK | digital phase | `psk8_demod` | Supported | Coherent; 45° spacing demands good recovery and ~3.5 dB more Eb/N0 than QPSK for the same bit error rate. |
 | DBPSK / DQPSK | digital phase | `dbpsk_demod`, `dqpsk_demod` | Supported | Differential — **no carrier recovery needed**. Robust, block-friendly. |
 | QAM-16 | amplitude+phase | `qam16_demod` | Supported | Needs carrier + timing + amplitude scaling, and over the air an equalizer (`lms_equalize`); the tests recover it through a 4-tap multipath channel. |
 | DSSS | spread spectrum | `dsss_despread` | Demonstrable | Despreads with a **known** code. Blind code recovery is out of scope. |
 | FHSS | spread spectrum | `fhss_detect_hops` | Visualize-only | See and track hops via spectrogram. Blind decode needs the hop sequence — out of scope. |
-| QAM-64/256 | amplitude+phase | — | Not provided | The equalizer exists; the demods do not (an 8-bit SDR's ~40 dB of dynamic range limits them anyway). |
+| QAM-64/256 | amplitude+phase | — | Not provided | Not implemented yet; the equalizer they need exists. 64-QAM needs roughly 20-25 dB SNR, within reach of an 8-bit SDR on a strong signal. |
 | Higher PSK (16-PSK+) | digital phase | — | Out of scope | SNR demands exceed practical use here. |
 | FEC / channel coding | — | `core.coding` | Supported | Hamming(7,4); K=7 rate-1/2 convolutional code with hard/soft Viterbi; Manchester and differential coding; LFSR whitening and self-synchronizing scrambling. |
 
@@ -53,7 +53,8 @@ The status column is honest about what "supported" means:
 
 `tests/test_ber_theory.py` measures each digital demod's bit error rate in
 AWGN at two Eb/N0 points and requires it within 0.5 dB of the closed-form
-curve (`ber_theory` gives the curves):
+curve (1 dB for the FSK discriminator, which is not the optimum detector,
+and for the full receive chain). `ber_theory` gives the curves:
 
 | Scheme | Result |
 |---|---|
@@ -64,8 +65,9 @@ curve (`ber_theory` gives the curves):
 | M-ASK, 4-FSK automatic levels | as good as the true levels |
 | Full chain: RRC pulses, timing and carrier offset, matched filter, Gardner, Costas, demod | within 0.2-0.5 dB of theory at the loop defaults (the timing loop's jitter) |
 
-These tests failed on the code as it stood before the fixes, which is how
-the OOK and FSK problems were found.
+The OOK, FSK and automatic-level tests failed on the code before the fixes,
+which is how those problems were found; the coherent and differential PSK
+and QAM demods were on theory from the start.
 
 ## What a demodulator returns
 
@@ -77,7 +79,8 @@ Two families, told apart by what one output sample means:
   decision). The frequency discriminators (`fm_demod`, `fsk_demod`,
   `fsk_demod_nlevel`) work on the phase step between neighbouring samples,
   so they return one value fewer than they were given. Slicing to symbols is
-  a separate step (`slice_to_symbols`). Two are the odd ones out:
+  a separate step: `sample_symbols` finds the symbol centres from the
+  transitions, `slice_to_symbols` reads run lengths. Two are the odd ones out:
   `dsss_despread` integrates over each code period and returns one value per
   code period (per data symbol), and `cw_decode` returns the decoded text.
 - **Symbol-domain** demods (`bpsk_demod`, `dbpsk_demod`, `qpsk_demod`,
@@ -95,11 +98,19 @@ recovered first. Those are **separate, composable primitives** in `core.sync`:
 
 - `carrier_recovery(iq, method="costas"|"decision_directed", order=2|4)`
 - `symbol_sync(iq, sps, method="gardner"|"early_late"|"mueller_muller")`
+- `pll(iq, sample_rate)` for an unmodulated tone or residual carrier (a
+  pilot, a beacon); the two above are for modulated signals.
+
+A typical coherent chain is matched filter → `symbol_sync` → (over the air)
+`lms_equalize` or `cma_equalize` → `carrier_recovery` → demod.
 
 They are kept separate (not hidden inside the demods) so you compose the
-recovery you want, can test it in isolation, and can inspect convergence — every
-loop optionally returns per-sample diagnostics (error, estimate, lock trace) and
-can log them to CSV. The library never auto-recovers; nothing is assumed.
+recovery you want, can test it in isolation, and can inspect convergence.
+`carrier_recovery` and `symbol_sync` optionally return per-sample diagnostics
+(error, estimate, lock trace) and can log them to CSV; `pll` always returns
+its phase, frequency and error. `loop_bw` is the loop's noise bandwidth and
+is tested as such (`tests/test_sync.py`). The library never auto-recovers;
+nothing is assumed.
 
 The differential demods (DBPSK/DQPSK) deliberately need **no** carrier recovery
 — they encode bits in phase *changes*, so a constant offset cancels. That makes

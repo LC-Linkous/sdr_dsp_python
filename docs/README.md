@@ -18,7 +18,7 @@ Start at the quickstart: [`../sdr_dsp/README.md`](../sdr_dsp/README.md)
 
 | File | Who it is for |
 |---|---|
-| [`../CONTRIBUTING.md`](../CONTRIBUTING.md) | Anyone filing a bug, sharing a capture, or wondering why PRs are closed for now. |
+| [`../CONTRIBUTING.md`](../CONTRIBUTING.md) | Anyone filing a bug, sharing a capture, or opening a pull request. |
 | [`ADDING_AN_SDR.md`](ADDING_AN_SDR.md) | Anyone pointing the library at a radio other than the HackRF: the `IQSource`/`TXSink` seam, the porting process and record. |
 | [`dev_handbook/`](dev_handbook/) | Generated API handbook plus the scripts that produce it (CI checks it is current). |
 
