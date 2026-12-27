@@ -75,6 +75,15 @@ def test_simulated_bench_session(tmp_path):
     live = next(c for c in rep["checks"] if c["id"] == "live_stream")
     assert live["data"]["seconds_received"] == pytest.approx(3.0)
     assert live["data"]["late_blocks"] == 0
+    # the chain sees LIVE_BLOCK blocks whatever size the pipe delivers
+    assert live["data"]["block_samples_median"] == bench.LIVE_BLOCK
+    assert live["data"]["pipe_pieces"] > 0
+    gm = next(c for c in rep["checks"] if c["id"] == "gain_model")
+    for st in gm["data"].get("stations", []):
+        lna_pts = [p for p in st["points"] if p["series"] == "lna"]
+        # total gain held across the LNA series
+        assert len({p["lna"] + p["vga"] for p in lna_pts
+                    if 0 < p["vga"] < 62}) <= 1
     assert live["data"]["composite"]["pilot_phase_rms_rad"] < 0.05
     assert (out / "live_mono.wav").stat().st_size > 1000
     assert (out / "stereo.wav").stat().st_size > 1000
@@ -122,3 +131,17 @@ def test_reports_are_utf8(tmp_path):
                 "live_stream,gain_model,quiet", "--out", str(out)])
     text = (out / "report.md").read_bytes().decode("utf-8")
     assert "\u2014" in text
+
+
+def test_drive_vga_reaches_a_usable_adc_level():
+    """Bench run 2 measured its LNA series at 2-9 counts; the grid now finds
+    the VGA that drives the ADC first. Counts scale with gain and clip at
+    128, as on the board."""
+    def model(offset_db):
+        def measure(vga):
+            n = min(128.0, round(10 ** ((vga + offset_db) / 20)))
+            return {"adc_counts": n, "clip_fraction": 0.2 if n >= 128 else 0.0}
+        return measure
+    for offset, start in ((0.0, 8), (-20.0, 8), (25.0, 40), (10.0, 0)):
+        vga, row = bench.drive_vga(model(offset), start)
+        assert 20 <= model(offset)(vga)["adc_counts"] <= 110, (offset, start, vga)

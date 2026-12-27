@@ -17,9 +17,26 @@ Requires (examples only, not the library):
 
 from __future__ import annotations
 
-from typing import Iterator
+from typing import Iterable, Iterator
 
 import numpy as np
+
+
+def reblock(pieces: Iterable[np.ndarray], size: int) -> Iterator[np.ndarray]:
+    """Regroup an iterable of sample arrays into blocks of exactly ``size``
+    (a shorter last one if the input ends)."""
+    parts: list[np.ndarray] = []
+    have = 0
+    for piece in pieces:
+        parts.append(piece)
+        have += len(piece)
+        while have >= size:
+            joined = np.concatenate(parts) if len(parts) > 1 else parts[0]
+            yield joined[:size]
+            rest = joined[size:]
+            parts, have = ([rest] if rest.size else []), rest.size
+    if have:
+        yield np.concatenate(parts)
 
 
 class HackRFCapture:
@@ -92,17 +109,7 @@ class HackRFCapture:
         """
         if self._rx is None:
             raise RuntimeError("use `with HackRFCapture(...) as src:`")
-        parts, have = [], 0
-        for piece in self._rx.blocks():
-            parts.append(piece)
-            have += len(piece)
-            while have >= self.block_size:
-                joined = np.concatenate(parts) if len(parts) > 1 else parts[0]
-                yield joined[:self.block_size]
-                rest = joined[self.block_size:]
-                parts, have = ([rest] if rest.size else []), rest.size
-        if have:
-            yield np.concatenate(parts)
+        yield from reblock(self._rx.blocks(), self.block_size)
 
     def read(self, n_samples: int) -> np.ndarray:
         if self._rx is None:

@@ -80,6 +80,9 @@ from sdr_dsp.core import (                 # noqa: E402
 SCHEMA = "sdr_dsp.bench_session/1"
 RATE = 2_000_000
 PILOT_OK_DB = diag.PILOT_OK_DB
+GRID_COUNTS = 45                  # gain grid's centre ADC level (peak counts)
+AMP_DB = 14                       # the amp's gain; bench runs: 95.1 MHz 9 -> 45
+                                  # counts, 97.9 MHz 12 -> 59 (~14 dB)
 LIVE_BLOCK = 250_000              # the live listener's block (0.125 s)
 FM_BAND = (88e6, 108e6)
 QUIET_BAND = (76e6, 108e6)
@@ -203,6 +206,37 @@ def find_bursts(iq, rate, win_s=1e-3, above_db=10.0, gap_s=0.02):
     return merged
 
 
+def _even(v):
+    return int(max(0, min(62, round(v / 2) * 2)))
+
+
+def drive_vga(measure, vga, target=None, tries=3):
+    """Walk the VGA until ``measure(vga)["adc_counts"]`` is near ``target``.
+
+    ADC counts scale with gain, so each probe moves the VGA by
+    20*log10(target/counts) (12 dB down from a clipped capture). Returns
+    (vga, last row).
+    """
+    target = target or GRID_COUNTS
+    vga, row = _even(vga), None
+    for _ in range(tries):
+        row = measure(vga)
+        n = row["adc_counts"]
+        if row["clip_fraction"] >= 1e-3 or n >= 127:
+            step = -12.0
+        elif n > 0:
+            step = 20 * np.log10(target / n)
+        else:
+            step = 20.0
+        if abs(step) < 3:
+            break
+        nv = _even(vga + step)
+        if nv == vga:
+            break
+        vga = nv
+    return vga, row
+
+
 def gain_effects(rows):
     """Summarize one station's LNA / amp / VGA grid.
 
@@ -264,16 +298,26 @@ def _prompt(text, interactive=True):
 # checks
 # ===========================================================================
 def check_live(h, saver, out, station, gains, secs, raw_secs):
+    from hackrf_capture import reblock
     from live_fm_listen import FMStream
     c = diag._check("live_stream", "Live stream through the live chain")
     stream = FMStream(sample_rate=RATE)
     raw_n = int(raw_secs * RATE)
-    audio, proc, sizes, raw, got = [], [], [], [], 0
+    audio, proc, sizes, pieces, raw, got = [], [], [], [], [], 0
     kw = _open_kw(h)
+
+    def counted(it):
+        for p in it:
+            pieces.append(len(p))
+            yield p
     t0 = time.perf_counter()
     with h.open_receiver(station, RATE, lna=gains["lna"], vga=gains["vga"],
                          amp=gains["amp"], read_samples=LIVE_BLOCK, **kw) as rx:
-        for blk in rx.blocks():
+        # the chain gets LIVE_BLOCK blocks, as HackRFCapture gives the live
+        # listener; hackrfpy's own pieces (~2,500 samples on Windows) are
+        # only counted (bench run 2, 2026-12-24: the chain on the raw
+        # pieces used 63 % of real time)
+        for blk in reblock(counted(rx.blocks()), LIVE_BLOCK):
             t1 = time.perf_counter()
             audio.append(stream.process(blk))
             proc.append(time.perf_counter() - t1)
@@ -295,8 +339,7 @@ def check_live(h, saver, out, station, gains, secs, raw_secs):
     if trim.size:
         write_wav(str(diag_wav), trim, aud_rate)
         c["files"].append(diag_wav.name)
-    # hackrfpy's blocks() yields raw pipe pieces, not read_samples-sized
-    # blocks (on Windows ~2,500 samples), so time each against its OWN length
+    # time each block against its own length (the last may be short)
     durs = np.asarray(sizes, dtype=float) / RATE
     block_s = float(np.median(durs)) if sizes else LIVE_BLOCK / RATE
     d = {
@@ -304,6 +347,8 @@ def check_live(h, saver, out, station, gains, secs, raw_secs):
         "seconds_received": round(got / RATE, 3), "wall_s": round(wall, 3),
         "block_s": round(block_s, 6), "blocks": len(proc),
         "block_samples_median": int(np.median(sizes)) if sizes else None,
+        "pipe_pieces": len(pieces),
+        "pipe_piece_samples_median": int(np.median(pieces)) if pieces else None,
         "proc_ms_mean": round(1e3 * float(np.mean(proc)), 2) if proc else None,
         "proc_ms_max": round(1e3 * float(np.max(proc)), 2) if proc else None,
         "realtime_load": round(float(np.sum(proc)) / (got / RATE), 3) if got else None,
@@ -332,17 +377,16 @@ def check_live(h, saver, out, station, gains, secs, raw_secs):
             c["status"] = "WARN"
             c["notes"].append("fm_receiver.py --stereo did not write stereo.wav")
     # verdicts
+    # one slow block is absorbed by the pipe and hackrf_transfer's buffers;
+    # what matters is the average load and whether samples were lost
     if d["late_blocks"]:
-        c["status"] = diag._worse(c["status"], "WARN")
         c["notes"].append(f"{d['late_blocks']} of {d['blocks']} blocks took longer "
-                          f"to process than they last: the chain is near its "
-                          f"limit on this computer")
+                          f"to process than they last (buffered; see overruns)")
     if d["realtime_load"] and d["realtime_load"] > 0.5:
         c["status"] = diag._worse(c["status"], "WARN")
         c["notes"].append(f"the chain used {d['realtime_load']:.0%} of real time "
-                          f"on {d['block_samples_median']}-sample pieces; "
-                          f"examples/hackrf_capture.HackRFCapture re-blocks "
-                          f"to block_size for exactly this")
+                          f"on {d['block_samples_median']}-sample blocks: it is "
+                          f"near its limit on this computer")
     if d["overruns"]:
         c["status"] = "FAIL"
         c["notes"].append(f"{d['overruns']} overruns: samples were lost while "
@@ -395,32 +439,38 @@ def check_gain_model(radio, station, freqs, power, max_stations, quick):
                                            .round().astype(int)))]
     results = []
     for f, p0 in picks:
-        # centre the grid on this station's own working gain, so a strong
-        # station is not clipped at every point (or a weak one under-driven)
-        s = pf.score_station(radio.h, f, refine=False) or {}
-        bl, bv = int(s.get("lna", 24)), int(s.get("vga", 20))
-        lnas = sorted({max(0, min(40, bl + d)) // 8 * 8
-                       for d in ((-16, 0, 16) if quick else (-24, -16, -8, 0, 8, 16))}
-                      | {bl // 8 * 8})
-        vgas = sorted({max(0, min(62, bv + d)) // 2 * 2
-                       for d in ((-12, 0, 12) if quick else (-18, -12, -6, 0, 6, 12, 18))})
-        bl = bl // 8 * 8
-        grid = ([("lna", ln, bv, False) for ln in lnas]
-                + [("vga", bl, vg, False) for vg in vgas]
-                + [("amp", bl, bv, True)])
-        rows = []
-        for series, ln, vg, amp in grid:
+        def probe(series, ln, vg, amp, f=f):
             g = {"lna": ln, "vga": vg, "amp": amp}
             path, iq, _, _ = _capture(radio, f - diag.OFFSET_HZ, 0.3, g,
                                       f"gm_{series}")
             path.unlink(missing_ok=True)
             a = diag.analyze_station(iq, RATE, diag.OFFSET_HZ, f)
-            rows.append({"series": series, **g, "adc_counts": a["adc_counts"],
-                         "clip_fraction": a["clip_fraction"],
-                         "pilot_db": a["pilot_db"]})
+            return {"series": series, **g, "adc_counts": a["adc_counts"],
+                    "clip_fraction": a["clip_fraction"], "pilot_db": a["pilot_db"]}
+        # Centre on this station's working LNA, without the amp, and find
+        # the VGA that drives the ADC to ~GRID_COUNTS. Bench run 2
+        # (2026-12-24) centred on the search's gain (VGA 8 + amp on 95.1
+        # MHz); without the amp every LNA point then sat at 2-9 counts and
+        # measured the ADC, not the LNA.
+        s = pf.score_station(radio.h, f, refine=False) or {}
+        bl = int(s.get("lna", 24)) // 8 * 8
+        bv, _ = drive_vga(lambda vg, bl=bl: probe("drive", bl, vg, False),
+                          int(s.get("vga", 20)) + (AMP_DB if s.get("amp") else 0))
+        # LNA and amp points hold the total gain, so the ADC level stays put
+        # and only the front end's noise figure changes
+        lnas = sorted({max(0, min(40, bl + d)) // 8 * 8
+                       for d in ((-16, 0, 16) if quick else (-24, -16, -8, 0, 8, 16))}
+                      | {bl})
+        vgas = sorted({max(0, min(62, bv + d)) // 2 * 2
+                       for d in ((-12, 0, 12) if quick else (-18, -12, -6, 0, 6, 12, 18))})
+        grid = ([("lna", ln, _even(bv - (ln - bl)), False) for ln in lnas]
+                + [("vga", bl, vg, False) for vg in vgas]
+                + [("amp", bl, _even(bv - AMP_DB), True)])
+        rows = [probe(*pt) for pt in grid]
         eff = gain_effects(rows)
         results.append({"freq_hz": f, "pilot_at_32_28_db": round(p0, 1),
                         "working_gain": {"lna": bl, "vga": bv},
+                        "search_gain": {k: s.get(k) for k in ("lna", "vga", "amp")},
                         "effects": eff, "points": rows})
         if eff["usable_points"] < 3:
             c["notes"].append(f"{f / 1e6:.1f} MHz: only {eff['usable_points']} grid "
@@ -652,6 +702,8 @@ def write_markdown(rep, path):
                   f"{d.get('proc_ms_max')} ms per {d.get('block_s', 0) * 1e3:.0f} ms "
                   f"block; {d.get('seconds_received')} s of samples in "
                   f"{d.get('wall_s')} s wall",
+                  f"- hackrfpy delivered {d.get('pipe_pieces')} pipe pieces "
+                  f"(median {d.get('pipe_piece_samples_median')} samples)",
                   f"- audio tilt {d.get('audio_tilt_db')} dB; composite: pilot "
                   f"{comp.get('pilot_db')} dB, stereo {comp.get('stereo_db')} dB, "
                   f"RDS {comp.get('rds_db')} dB, side/mono "
