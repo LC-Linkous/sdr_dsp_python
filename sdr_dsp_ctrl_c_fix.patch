@@ -1,0 +1,466 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index e068359..f3b1951 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -18,9 +18,11 @@ version numbers were development checkpoints and were never published.
+ 
+ **Status.** The API is stable (see above). FM reception is validated against real over-the-air
+ captures. Every other scheme is verified against synthetic signals and the
+-channel simulator only. The transmit path and the link protocol are complete
+-in software and tested in loopback; they have not been run over a real
+-channel. See `docs/MODULATIONS.md` for what "supported" means per scheme.
++channel simulator only. The transmit path is verified on air with a HackRF
++One: a Morse ID (MCW on 2 m FM) heard on a handheld, and a BLE advertisement
++(GFSK, CRC-24) decoded by a phone. The library's own framing and the link
++protocol are tested in loopback; they have not been run over a real channel.
++See `docs/MODULATIONS.md` for what "supported" means per scheme.
+ 
+ What is in it:
+ 
+diff --git a/README.md b/README.md
+index c2c7491..2af3760 100644
+--- a/README.md
++++ b/README.md
+@@ -308,7 +308,9 @@ through coherent digital (PSK/QAM) and spread spectrum (DSSS/FHSS). FM is the
+ only scheme validated on a real over-the-air capture. The digital schemes are
+ validated in software: each is held to its theoretical bit error rate, and the
+ full receive chain is tested through the channel simulator. The transmit path
+-and the ARQ link protocol are complete in software and close the loop in
++is verified on air with a HackRF One: `examples/cw_beacon.py` (a Morse ID,
++heard on an FM handheld) and `examples/ble_beacon.py` (a BLE advertisement a
++phone decodes, CRC and all). The ARQ link protocol closes the loop in
+ loopback, but the wired one-way bench tests that would characterize fractional
+ delay, drift, and gain staging have not been run yet.
+ 
+diff --git a/docs/ADDING_AN_SDR.md b/docs/ADDING_AN_SDR.md
+index ddf43c5..22d37c8 100644
+--- a/docs/ADDING_AN_SDR.md
++++ b/docs/ADDING_AN_SDR.md
+@@ -287,7 +287,7 @@ One row per radio, updated as each is added. "Modularity guard" = the file-first
+ 
+ | SDR | Vendor lib | Native fmt | RX | TX | Adapter file | Modularity guard | Live verified | Notes |
+ |-----|-----------|-----------|----|----|--------------|------------------|---------------|-------|
+-| HackRF One | hackrfpy | ci8 | ✅ | ✅ (armed=True to key) | `examples/hackrf_capture.py`, `hackrf_sink.py`, `hackrf_probe.py` | ✅ | ✅ RX (FM by ear); TX pending the beacon tests | reference adapter; TX through hackrfpy's set_mode("tx") + transmit() |
++| HackRF One | hackrfpy | ci8 | ✅ | ✅ (armed=True to key) | `examples/hackrf_capture.py`, `hackrf_sink.py`, `hackrf_probe.py` | ✅ | ✅ RX (FM by ear); ✅ TX (Morse ID on a handheld, BLE on a phone) | reference adapter; TX through hackrfpy's set_mode("tx") + transmit() |
+ | _(template)_ | _(fake cu8)_ | cu8 | ✅ | ⚠️ guarded | `examples/sdr_adapter_template.py` | ✅ | n/a (no hardware) | self-demo proves the seam; copy this |
+ | _RTL-SDR_ | _pyrtlsdr_ | _cu8_ | _—_ | _n/a (RX-only)_ | _—_ | _—_ | _—_ | _example next target; copy the template_ |
+ 
+diff --git a/docs/EXAMPLES.md b/docs/EXAMPLES.md
+index a837dac..5034d26 100644
+--- a/docs/EXAMPLES.md
++++ b/docs/EXAMPLES.md
+@@ -129,7 +129,7 @@ library; see §13 of [`sdr_dsp_REFERENCE.md`](sdr_dsp_REFERENCE.md).)
+ | Example | What it does | Needs |
+ |---|---|---|
+ | `hackrf_capture.py` | The capture helper — implements the `IQSource` protocol from outside the library. The reference for wiring in any SDR. Not run directly; imported by the live examples. | HW |
+-| `hackrf_sink.py` | The transmit mirror of `hackrf_capture.py` — implements the `TXSink` protocol from outside the library, so the core can transmit through a HackRF without knowing about it. Pair with the LiveLink driver to run ARQ over real radio. Refuses to transmit until `armed=True`; a looping transmit needs `max_duration`. **Read the in-file transmit warning before keying up.** | HW |
++| `hackrf_sink.py` | The transmit mirror of `hackrf_capture.py` — implements the `TXSink` protocol from outside the library, so the core can transmit through a HackRF without knowing about it. Pair with the LiveLink driver to run ARQ over real radio. Refuses to transmit until `armed=True`; a looping transmit needs `max_duration`, and Ctrl-C stops it within about a second. **Read the in-file transmit warning before keying up.** | HW |
+ | `cw_beacon.py` | The first on-air transmit test: "VVV DE <callsign>" in Morse as a keyed 700 Hz tone on FM (MCW), which any 2 m / 70 cm FM handheld hears. `cw_encode` → soft keying → `fm_modulate` → block-wise interpolation and offset tuning → `HackRFSink`. Without `--transmit` it only builds the signal, decodes it back with the library, and writes the audio the handheld should play. For licensed amateurs, with their own callsign (`--call`). | HW (to transmit) |
+ | `ble_beacon.py` | A Bluetooth Low Energy advertisement a phone's scanner app lists by name: preamble, access address, PDU, CRC-24 and whitening per the Core Specification, GFSK at 1 Msym/s, on channel 37 (2402 MHz). The CRC and whitening are tested against independent reference values. Without `--transmit` it only builds the packet and receives it back with the library. | HW (to transmit) |
+ | `hackrf_probe.py` | The HackRF version of `sdr_dsp.sources.probe`: short measurement captures through a temporary file, not a pipe, with the `lna, vga, amp` signature. Imported by the live examples; run it directly for a health check of one frequency (`--freq 98.5e6`, optionally `--search-gain`). | HW |
+diff --git a/docs/LOG.md b/docs/LOG.md
+index 9846440..6aae814 100644
+--- a/docs/LOG.md
++++ b/docs/LOG.md
+@@ -55,8 +55,28 @@ The transmit path had never been keyed: `HackRFSink.transmit()` stopped at
+     AdvData lengths); the parser is now bounded.
+ - Both beacons dry-run in CI (`test_examples_run`) and refuse an unbounded
+   run.
+-- **Still to do:** the on-air results. They go in this log once the Morse
+-  ID has been heard on a handheld and the advertisement seen on a phone.
++- **On-air results** (later the same day):
++  - `cw_beacon.py --call KY4ZR --transmit` was heard on a 2 m FM handheld,
++    with good audio; the WAV from the dry run sounds the same.
++  - `ble_beacon.py --name KY4ZR --transmit` was seen by a phone's scanner
++    with every advertised field intact. The phone checks CRC-24 and the
++    whitening, so the packet arrived bit-exact.
++  - That is the transmit path's first on-air confirmation, through two
++    independent receivers.
++- **Ctrl-C took 30 s or more to stop either beacon (Windows).** hackrfpy runs
++  a time-bounded transmit as `proc.communicate(timeout=max_duration)` with
++  `hackrf_transfer` in its own process group, and on Windows that wait does
++  not see Ctrl-C until the timeout expires: 30 s and 60 s were the two
++  defaults. `HackRFSink` now asks hackrfpy for its open-ended handle and
++  bounds the loop itself, sleeping in 0.1 s steps (`time.sleep` is
++  interruptible on every OS). The handle is stopped on the deadline, on
++  Ctrl-C or on any error, and the interrupt is re-raised; the beacons then
++  print "stopped" and exit 130. The handle also brings hackrfpy's OS
++  dead-man and exit hook. hackrfpy's warning about an open-ended repeat is
++  filtered for that one call only.
++  - On Linux, a real child process stopped 0.30 s after a SIGINT.
++  - The root cause is in hackrfpy's timed mode and is worth fixing there
++    too, so any hackrfpy caller gets a prompt Ctrl-C.
+ 
+ ## 2026-12-27 — Pre-1.0 audit: duplicated code, redundant tests; version 1.0.0
+ 
+@@ -129,6 +149,7 @@ along with the file.
+ `sdr_dsp` and its subpackages) and the semver promise. The "pre-1.0" wording
+ is gone from the READMEs and CONTRIBUTING. The PyPI classifier stays
+ "4 - Beta": the transmit path has still not been run over a real channel.
++(It has since: see the transmit entry above.)
+ 
+ ## 2026-12-27 — Repository README: usage examples and figures
+ 
+diff --git a/docs/sdr_dsp_REFERENCE.md b/docs/sdr_dsp_REFERENCE.md
+index 19e890f..07537f3 100644
+--- a/docs/sdr_dsp_REFERENCE.md
++++ b/docs/sdr_dsp_REFERENCE.md
+@@ -696,18 +696,23 @@ bench checklist. The exception, as of September 2026, is the **FM receive
+ chain**, which is now validated against real ear-verified captures (see §14 and
+ the LOG): capture → channel filter → FM demod → audio is confirmed on-air, and
+ the capture-quality metrics (`capture_health`, the 19 kHz pilot check) are
+-calibrated against real captures, not just synthesis. The digital demods, the
+-transmit path, and everything protocol-level remain software-only.
++calibrated against real captures, not just synthesis. The **transmit path**
++passed its first on-air checks in December 2026 (below). The digital demods
++and everything protocol-level remain software-only.
+ 
+ **Transmit path:**
+-- [ ] The `transmit()` device call in `HackRFSink` (implemented through
+-  hackrfpy, behind `armed=True`) — does the device radiate the IQ correctly?
+-  First check: `examples/cw_beacon.py` (Morse ID on 2 m FM, heard on a
+-  handheld) and `examples/ble_beacon.py` (an advertisement a phone lists).
+-- [ ] IQ format conversion (complex64 → the device's TX sample format) and
+-  scaling/gain staging.
+-- [ ] That a transmitted, framed packet is recoverable by a separate receiver
+-  with a good CRC (the wired one-way test).
++- [x] The `transmit()` device call in `HackRFSink` (through hackrfpy, behind
++  `armed=True`) radiates the IQ correctly (2026-12-27):
++  `examples/cw_beacon.py` was heard on a 2 m FM handheld with good audio,
++  and the advertisement from `examples/ble_beacon.py` was decoded by a phone
++  with every field intact.
++- [x] IQ format conversion (complex64 → int8 interleaved via
++  `hackrfpy.encode_iq`): a phone accepting the BLE packet means its CRC-24
++  checked, so every bit survived the conversion. Gain staging is still
++  uncharacterized: both tests ran at low TX gain, a few metres away.
++- [ ] That a packet built with the library's own framing (`build_frame`,
++  CRC-16) is recoverable by a separate receiver (the wired one-way test).
++  The BLE test shows the same property for a standard packet format.
+ 
+ **Timing (the biggest unknowns):**
+ - [ ] Half-duplex TX→RX turnaround time on each device.
+diff --git a/sdr_dsp/README.md b/sdr_dsp/README.md
+index d4d5884..dbd1edb 100644
+--- a/sdr_dsp/README.md
++++ b/sdr_dsp/README.md
+@@ -265,8 +265,10 @@ The public API follows semantic versioning from 1.0.0 (the
+ says what counts as public). The receive path is
+ complete and tested in software, and every digital demodulator is held to
+ its theoretical bit error rate. FM is the only scheme validated on a real
+-over-the-air capture; the transmit path and the ARQ link close the loop in
+-loopback but have not yet been characterized on a wired bench. The
++over-the-air capture. The transmit path is verified on air (a Morse ID heard
++on an FM handheld, a BLE advertisement decoded by a phone); the ARQ link
++closes the loop in loopback but has not yet been characterized on a wired
++bench. The
+ [repository README](https://github.com/LC-Linkous/sdr_dsp_python#status) has
+ the details.
+ 
+diff --git a/sdr_dsp/examples/ble_beacon.py b/sdr_dsp/examples/ble_beacon.py
+index 67d09c6..3c9ccf1 100644
+--- a/sdr_dsp/examples/ble_beacon.py
++++ b/sdr_dsp/examples/ble_beacon.py
+@@ -247,7 +247,11 @@ def main(argv=None):
+           "scanner app. Ctrl-C stops it.")
+     sink = HackRFSink(TX_RATE, freq + a.lo_offset, tx_gain=a.tx_gain, amp=a.amp,
+                       armed=True)
+-    sink.transmit(iq, repeat=True, max_duration=a.duration)
++    try:
++        sink.transmit(iq, repeat=True, max_duration=a.duration)
++    except KeyboardInterrupt:
++        print("\n[*] stopped by Ctrl-C; the transmitter is off.")
++        return 130
+     print("[*] done.")
+     return 0
+ 
+diff --git a/sdr_dsp/examples/cw_beacon.py b/sdr_dsp/examples/cw_beacon.py
+index 29174bd..1173ba3 100644
+--- a/sdr_dsp/examples/cw_beacon.py
++++ b/sdr_dsp/examples/cw_beacon.py
+@@ -175,7 +175,11 @@ def main(argv=None):
+           f"{' with the RF amp' if a.amp else ''}. Ctrl-C stops it.")
+     sink = HackRFSink(TX_RATE, a.freq + a.lo_offset, tx_gain=a.tx_gain,
+                       amp=a.amp, armed=True)
+-    sink.transmit(iq, repeat=True, max_duration=a.duration)
++    try:
++        sink.transmit(iq, repeat=True, max_duration=a.duration)
++    except KeyboardInterrupt:
++        print("\n[*] stopped by Ctrl-C; the transmitter is off.")
++        return 130
+     print("[*] done.")
+     return 0
+ 
+diff --git a/sdr_dsp/examples/hackrf_sink.py b/sdr_dsp/examples/hackrf_sink.py
+index 4a0c3b4..3fd32fd 100644
+--- a/sdr_dsp/examples/hackrf_sink.py
++++ b/sdr_dsp/examples/hackrf_sink.py
+@@ -25,10 +25,20 @@ Three guards stand between a call and the antenna:
+ IQ must lie within the unit circle: hackrfpy.encode_iq maps 1.0 to the DAC's
+ full scale, and anything beyond it would clip into splatter. transmit()
+ refuses it rather than clipping.
++
++Stopping: Ctrl-C ends a looping transmit within about a second, on every OS.
++The loop runs as a hackrfpy process handle; this adapter enforces
++max_duration itself, waiting in short sleeps (which Ctrl-C interrupts), and
++stops the handle on the deadline, on Ctrl-C, or on any error. hackrfpy's own
++time-bounded transmit waits in a call that, on Windows, does not see Ctrl-C
++until the bound expires. The handle also carries hackrfpy's backstops: an
++OS-level dead-man and an exit hook stop the transmitter if Python dies.
+ """
+ 
++import logging
+ import os
+ import tempfile
++import time
+ 
+ import numpy as np
+ 
+@@ -73,7 +83,9 @@ class HackRFSink:
+ 
+         Raises RuntimeError unless `armed` is True. With repeat=False the buffer
+         goes out once; with repeat=True it loops until max_duration seconds
+-        (required) have passed. Returns hackrfpy's transfer result.
++        (required) have passed, or until Ctrl-C (KeyboardInterrupt, re-raised
++        once the transmitter has stopped). Returns hackrfpy's transfer result:
++        (stdout, stderr, returncode).
+         """
+         iq = np.asarray(iq, dtype=np.complex64)
+         if not self.armed:
+@@ -97,15 +109,53 @@ class HackRFSink:
+             with os.fdopen(fd, "wb") as f:
+                 f.write(encode_iq(iq))
+             self._dev.set_mode("tx")
+-            return self._dev.transmit(
+-                self.center_freq, self.sample_rate, path,
+-                txvga=self.tx_gain, amp=self.amp, repeat=bool(repeat),
+-                num_samples=None if repeat else int(iq.size),
+-                max_duration=max_duration)
++            if not repeat:                 # one pass, ends with the file
++                return self._dev.transmit(
++                    self.center_freq, self.sample_rate, path, txvga=self.tx_gain,
++                    amp=self.amp, num_samples=int(iq.size))
++            with _quiet_open_ended_warning():
++                handle = self._dev.transmit(
++                    self.center_freq, self.sample_rate, path, txvga=self.tx_gain,
++                    amp=self.amp, repeat=True)
++            return _run_until(handle, float(max_duration))
+         finally:
+             os.unlink(path)
+ 
+ 
++POLL_S = 0.1          # how often the loop wakes to check the clock and Ctrl-C
++
++
++def _run_until(handle, seconds):
++    """Let a hackrfpy transmit handle run for `seconds`, then stop it.
++
++    Sleeps in POLL_S steps, so KeyboardInterrupt lands within POLL_S on every
++    OS; the handle is stopped whatever happens (deadline, Ctrl-C, error).
++    """
++    deadline = time.monotonic() + seconds
++    try:
++        while handle.is_alive() and time.monotonic() < deadline:
++            time.sleep(POLL_S)
++    finally:
++        result = handle.stop()
++    return result
++
++
++class _quiet_open_ended_warning:
++    """Drop hackrfpy's "open-ended repeat transmit" warning, and only that,
++    for one call: this adapter bounds the loop itself (_run_until)."""
++
++    class _Filter(logging.Filter):
++        def filter(self, record):
++            return "open-ended repeat transmit" not in record.getMessage()
++
++    def __enter__(self):
++        self._filter = self._Filter()
++        logging.getLogger("hackrfpy").addFilter(self._filter)
++
++    def __exit__(self, *exc):
++        logging.getLogger("hackrfpy").removeFilter(self._filter)
++
++
+ def demo():
+     """Show that the sink wires into the protocol (without transmitting)."""
+     from sdr_dsp.sinks import TXSink
+diff --git a/sdr_dsp/tests/test_ble_beacon.py b/sdr_dsp/tests/test_ble_beacon.py
+index ec73974..d4ec68e 100644
+--- a/sdr_dsp/tests/test_ble_beacon.py
++++ b/sdr_dsp/tests/test_ble_beacon.py
+@@ -127,3 +127,17 @@ def test_main_dry_run_and_transmit_wiring(monkeypatch, capsys):
+     assert kw == {"tx_gain": 20, "amp": False, "armed": True}
+     assert size == int(0.02 * ble.TX_RATE)
+     assert tkw == {"repeat": True, "max_duration": 5.0}
++
++
++def test_ctrl_c_while_transmitting_exits_cleanly(monkeypatch, capsys):
++    class InterruptedSink:
++        def __init__(self, *a, **kw):
++            pass
++
++        def transmit(self, iq, **kw):
++            raise KeyboardInterrupt          # HackRFSink re-raises after stopping
++
++    import hackrf_sink
++    monkeypatch.setattr(hackrf_sink, "HackRFSink", InterruptedSink)
++    assert ble.main(["--name", "KY4ZR", "--transmit"]) == 130
++    assert "stopped by Ctrl-C" in capsys.readouterr().out
+diff --git a/sdr_dsp/tests/test_cw_beacon.py b/sdr_dsp/tests/test_cw_beacon.py
+index 3fba91a..5197045 100644
+--- a/sdr_dsp/tests/test_cw_beacon.py
++++ b/sdr_dsp/tests/test_cw_beacon.py
+@@ -91,3 +91,18 @@ def test_main_refuses_an_unbounded_run():
+         cw.main(["--call", "KY4ZR", "--duration", "0"])
+     with pytest.raises(SystemExit):
+         cw.main(["--call", "KY4ZR", "--duration", "301"])
++
++
++def test_ctrl_c_while_transmitting_exits_cleanly(tmp_path, monkeypatch, capsys):
++    class InterruptedSink:
++        def __init__(self, *a, **kw):
++            pass
++
++        def transmit(self, iq, **kw):
++            raise KeyboardInterrupt          # HackRFSink re-raises after stopping
++
++    import hackrf_sink
++    monkeypatch.setattr(hackrf_sink, "HackRFSink", InterruptedSink)
++    assert cw.main(["--call", "KY4ZR", "--wpm", "40", "--out",
++                    str(tmp_path / "cw"), "--transmit"]) == 130
++    assert "stopped by Ctrl-C" in capsys.readouterr().out
+diff --git a/sdr_dsp/tests/test_tx_sink.py b/sdr_dsp/tests/test_tx_sink.py
+index ef34003..a783ff7 100644
+--- a/sdr_dsp/tests/test_tx_sink.py
++++ b/sdr_dsp/tests/test_tx_sink.py
+@@ -104,10 +104,27 @@ def test_hackrf_sink_guard_prevents_accidental_tx():
+         sink.transmit(np.ones(10, dtype=np.complex64))   # refuses when unarmed
+ # -- the armed TX path, against a fake hackrfpy device ------------------------
+ 
++class _FakeHandle:
++    """Stands in for hackrfpy's transmit handle (a running hackrf_transfer)."""
++    def __init__(self, alive_for=None):
++        self.alive_for = alive_for          # polls before it exits by itself
++        self.polls = 0
++        self.stopped = False
++
++    def is_alive(self):
++        self.polls += 1
++        return self.alive_for is None or self.polls <= self.alive_for
++
++    def stop(self):
++        self.stopped = True
++        return (b"", b"", 0)
++
++
+ class _FakeHackRF:
+     """Records what HackRFSink asks hackrfpy to do; transmits nothing."""
+-    def __init__(self):
++    def __init__(self, handle=None):
+         self.calls = []
++        self.handle = handle or _FakeHandle()
+ 
+     def set_mode(self, mode):
+         self.calls.append(("set_mode", mode))
+@@ -115,46 +132,87 @@ class _FakeHackRF:
+     def transmit(self, freq, sample_rate, path, **kw):
+         with open(path, "rb") as f:
+             self.calls.append(("transmit", freq, sample_rate, f.read(), kw))
+-        return "ok"
++        if kw.get("repeat"):                # hackrfpy: open-ended -> a handle
++            import logging
++            log = logging.getLogger("hackrfpy")
++            log.warning("[!] open-ended repeat transmit with no max_duration; "
++                        "caller must .stop() the returned handle.")
++            log.warning("[!] some other hackrfpy warning")
++            return self.handle
++        return (b"", b"", 0)
+ 
+ 
+-def _armed_sink(**kw):
++def _armed_sink(handle=None, **kw):
+     import sys
+     from pathlib import Path
+     sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "examples"))
+     import hackrf_sink
+     sink = hackrf_sink.HackRFSink(FS, 145.55e6, armed=True, **kw)
+-    sink._dev = _FakeHackRF()
+-    return sink
++    sink._dev = _FakeHackRF(handle)
++    return sink, hackrf_sink
+ 
+ 
+ def test_armed_hackrf_sink_switches_to_tx_and_sends_the_encoded_buffer():
+     hackrfpy = pytest.importorskip("hackrfpy")
+     iq = (0.5 * np.exp(2j * np.pi * np.arange(64) / 16)).astype(np.complex64)
+-    sink = _armed_sink(tx_gain=12)
+-    assert sink.transmit(iq) == "ok"
++    sink, _ = _armed_sink(tx_gain=12)
++    assert sink.transmit(iq) == (b"", b"", 0)
+     (mode, (op, freq, rate, data, kw)) = sink._dev.calls
+     assert mode == ("set_mode", "tx")               # hackrfpy's arming step
+     assert (op, freq, rate) == ("transmit", 145.55e6, FS)
+     assert data == hackrfpy.encode_iq(iq)            # the samples, int8 interleaved
+-    assert kw == {"txvga": 12, "amp": False, "repeat": False,
+-                  "num_samples": 64, "max_duration": None}
++    assert kw == {"txvga": 12, "amp": False, "num_samples": 64}
+ 
+ 
+-def test_armed_hackrf_sink_loops_only_with_a_time_limit():
++def test_armed_hackrf_sink_loops_only_with_a_time_limit_and_enforces_it(monkeypatch):
+     pytest.importorskip("hackrfpy")
+-    sink = _armed_sink()
++    sink, mod = _armed_sink()
+     with pytest.raises(ValueError, match="max_duration"):
+         sink.transmit(np.ones(8, np.complex64) * 0.5, repeat=True)
+     assert sink._dev.calls == []                     # refused before the device
+-    sink.transmit(np.ones(8, np.complex64) * 0.5, repeat=True, max_duration=5)
++    monkeypatch.setattr(mod, "POLL_S", 0.001)
++    assert sink.transmit(np.ones(8, np.complex64) * 0.5, repeat=True,
++                         max_duration=0.05) == (b"", b"", 0)
+     kw = sink._dev.calls[-1][-1]
+-    assert kw["repeat"] is True and kw["max_duration"] == 5 and kw["num_samples"] is None
++    assert kw == {"txvga": 20, "amp": False, "repeat": True}   # a handle, bounded here
++    assert sink._dev.handle.stopped and sink._dev.handle.polls > 5
++
++
++def test_ctrl_c_stops_a_looping_transmit_at_once_and_is_re_raised(monkeypatch):
++    pytest.importorskip("hackrfpy")
++    sink, mod = _armed_sink()
++
++    def ctrl_c(_):
++        raise KeyboardInterrupt
++    monkeypatch.setattr(mod.time, "sleep", ctrl_c)   # Ctrl-C during the first wait
++    with pytest.raises(KeyboardInterrupt):
++        sink.transmit(np.ones(8, np.complex64) * 0.5, repeat=True, max_duration=600)
++    assert sink._dev.handle.stopped                   # the transmitter is off
++
++
++def test_a_loop_that_ends_by_itself_is_still_stopped_and_reaped(monkeypatch):
++    pytest.importorskip("hackrfpy")
++    sink, mod = _armed_sink(handle=_FakeHandle(alive_for=3))
++    monkeypatch.setattr(mod, "POLL_S", 0.001)
++    sink.transmit(np.ones(8, np.complex64) * 0.5, repeat=True, max_duration=600)
++    assert sink._dev.handle.polls == 4 and sink._dev.handle.stopped
++
++
++def test_only_hackrfpys_open_ended_warning_is_silenced(monkeypatch, caplog):
++    pytest.importorskip("hackrfpy")
++    import logging
++    sink, mod = _armed_sink(handle=_FakeHandle(alive_for=0))
++    with caplog.at_level(logging.WARNING, logger="hackrfpy"):
++        sink.transmit(np.ones(8, np.complex64) * 0.5, repeat=True, max_duration=1)
++        logging.getLogger("hackrfpy").warning("[!] open-ended repeat transmit, later")
++    messages = [r.getMessage() for r in caplog.records]
++    assert messages == ["[!] some other hackrfpy warning",
++                        "[!] open-ended repeat transmit, later"]   # filter removed after
+ 
+ 
+ def test_armed_hackrf_sink_refuses_iq_beyond_full_scale_and_empty_buffers():
+     pytest.importorskip("hackrfpy")
+-    sink = _armed_sink()
++    sink, _ = _armed_sink()
+     with pytest.raises(ValueError, match="unit circle"):
+         sink.transmit(np.full(8, 1.5, np.complex64))
+     with pytest.raises(ValueError, match="empty"):

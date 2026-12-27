@@ -700,8 +700,10 @@ calibrated against real captures, not just synthesis. The digital demods, the
 transmit path, and everything protocol-level remain software-only.
 
 **Transmit path:**
-- [ ] The actual `transmit()` device call (currently a guarded, unimplemented
-  stub in `HackRFSink`) — does the device radiate the IQ correctly?
+- [ ] The `transmit()` device call in `HackRFSink` (implemented through
+  hackrfpy, behind `armed=True`) — does the device radiate the IQ correctly?
+  First check: `examples/cw_beacon.py` (Morse ID on 2 m FM, heard on a
+  handheld) and `examples/ble_beacon.py` (an advertisement a phone lists).
 - [ ] IQ format conversion (complex64 → the device's TX sample format) and
   scaling/gain staging.
 - [ ] That a transmitted, framed packet is recoverable by a separate receiver

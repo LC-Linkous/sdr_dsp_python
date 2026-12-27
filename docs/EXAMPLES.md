@@ -94,7 +94,7 @@ The TX arc, in build order — each script is one phase of "the library can now 
 | `packet_loopback.py` | Send a verifiable *packet* — `[preamble][sync][length][payload][CRC]` — through frame → modulate → channel → demod → `find_frames`, with the CRC deciding whether it survived. | |
 | `channel_sweep.py` | Send a framed packet through worsening simulated channels (SNR sweep, optional CFO) and report where the link breaks. | |
 | `two_station_link.py` | The capstone: two stations exchanging acked messages over the ARQ link protocol, with a forced frame drop showing a retransmit — all in software. `--save` records the exchange and `--replay` plays it back with no transmission (use the same `--window` for both). The template to copy for bench work. | |
-| `transmit_examples.py` | Across the sink seam: for each of OOK / FSK / BPSK / QPSK, build a real frame, modulate it, key it out through a `TXSink` (the loopback sink by default), read it back and decode it. Proves `demod(modulate(x)) == x` through the same protocol boundary a real radio sits behind. `--sink hackrf` drives the guarded HackRF sink instead (it does not key up unless armed). | |
+| `transmit_examples.py` | Across the sink seam: for each of OOK / FSK / BPSK / QPSK, build a real frame, modulate it, key it out through a `TXSink` (the loopback sink by default), read it back and decode it. Proves `demod(modulate(x)) == x` through the same protocol boundary a real radio sits behind. `--sink hackrf` drives the HackRF sink unarmed instead: it stops at the arming guard and never keys up. | |
 
 ## Measurement & detection
 
@@ -129,7 +129,9 @@ library; see §13 of [`sdr_dsp_REFERENCE.md`](sdr_dsp_REFERENCE.md).)
 | Example | What it does | Needs |
 |---|---|---|
 | `hackrf_capture.py` | The capture helper — implements the `IQSource` protocol from outside the library. The reference for wiring in any SDR. Not run directly; imported by the live examples. | HW |
-| `hackrf_sink.py` | The transmit mirror of `hackrf_capture.py` — implements the `TXSink` protocol from outside the library, so the core can transmit through a HackRF without knowing about it. Pair with the LiveLink driver to run ARQ over real radio. **Read the in-file transmit warning before keying up.** | HW |
+| `hackrf_sink.py` | The transmit mirror of `hackrf_capture.py` — implements the `TXSink` protocol from outside the library, so the core can transmit through a HackRF without knowing about it. Pair with the LiveLink driver to run ARQ over real radio. Refuses to transmit until `armed=True`; a looping transmit needs `max_duration`. **Read the in-file transmit warning before keying up.** | HW |
+| `cw_beacon.py` | The first on-air transmit test: "VVV DE <callsign>" in Morse as a keyed 700 Hz tone on FM (MCW), which any 2 m / 70 cm FM handheld hears. `cw_encode` → soft keying → `fm_modulate` → block-wise interpolation and offset tuning → `HackRFSink`. Without `--transmit` it only builds the signal, decodes it back with the library, and writes the audio the handheld should play. For licensed amateurs, with their own callsign (`--call`). | HW (to transmit) |
+| `ble_beacon.py` | A Bluetooth Low Energy advertisement a phone's scanner app lists by name: preamble, access address, PDU, CRC-24 and whitening per the Core Specification, GFSK at 1 Msym/s, on channel 37 (2402 MHz). The CRC and whitening are tested against independent reference values. Without `--transmit` it only builds the packet and receives it back with the library. | HW (to transmit) |
 | `hackrf_probe.py` | The HackRF version of `sdr_dsp.sources.probe`: short measurement captures through a temporary file, not a pipe, with the `lna, vga, amp` signature. Imported by the live examples; run it directly for a health check of one frequency (`--freq 98.5e6`, optionally `--search-gain`). | HW |
 | `live_433_capture.py` | Capture a 433 MHz burst (e.g. a key fob) and save it for the OOK/FSK decoders to run on offline. | HW |
 | `live_fm_listen.py` | Tune an FM station and play it through your speakers in real time. | HW, audio |
@@ -154,7 +156,8 @@ library; see §13 of [`sdr_dsp_REFERENCE.md`](sdr_dsp_REFERENCE.md).)
   `frequency_response`, `squelch`, `pll`, `resample_fractional` and
   `cic_decimate`, the coding functions (Manchester, differential, Hamming,
   convolutional + Viterbi, scrambling), `bit_error_rate` / `ber_theory`, and
-  the newer modulators (8-PSK, 16-QAM, DBPSK, DQPSK, M-ASK, M-FSK, GFSK, MSK).
+  the newer modulators (8-PSK, 16-QAM, DBPSK, DQPSK, M-ASK, M-FSK, MSK). GFSK
+  is used by `ble_beacon.py`.
   See `docs/sdr_dsp_REFERENCE.md` for the function-by-function map.
 - **Capture targets for the live examples:** FM broadcast (88–108 MHz) → FM
   receiver; aircraft band (~120 MHz AM) → AM receiver; ham HF → SSB/CW; 433/915

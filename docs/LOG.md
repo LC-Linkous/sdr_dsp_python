@@ -9,6 +9,55 @@ that have hooks, but have not been implemented yet.
 
 
 
+## 2026-12-27 — Transmit enabled: HackRFSink, cw_encode, Morse and BLE beacons
+
+The transmit path had never been keyed: `HackRFSink.transmit()` stopped at
+`NotImplementedError`. This change adds what an on-air test needs.
+
+- **`HackRFSink.transmit(iq, *, repeat=False, max_duration=None)`** now calls
+  hackrfpy (1.3.1): `encode_iq` to a temporary int8 file, `set_mode("tx")`
+  (hackrfpy's own arming step and safety banner), `transmit(...)`. Three
+  guards: `armed=False` refuses everything; `repeat=True` needs
+  `max_duration`; IQ beyond the unit circle (the DAC's full scale) is refused
+  rather than clipped. The tests drive it against a fake device and check the
+  bytes and arguments handed to hackrfpy.
+- **`cw_encode(text, samples_per_symbol)`**, new public API: the inverse of
+  `cw_decode`, with standard timing (PARIS = 43 units plus the 7-unit word
+  gap). Every character in the table round-trips through `cw_decode`.
+- **`examples/cw_beacon.py`**: "VVV DE <call>" as MCW, a keyed 700 Hz tone on
+  FM, 3 kHz deviation, 15 wpm, for a 2 m / 70 cm FM handheld. The default
+  145.550 MHz is in the US 2 m "miscellaneous and experimental" segment. The
+  radio is tuned 100 kHz above the signal, so the LO leak lands at
+  145.650 MHz, in the same segment.
+  - Keying and the carrier both ramp over 5 ms.
+  - Built at 50 kHz and brought up to 2 Msps by `StreamingResampler` and
+    `StreamingMixer` one second at a time; the self-check receives it the
+    same way. Done whole-record, both steps peaked at 1.6 GB of float64
+    temporaries; block-wise the run peaks at 0.6 GB.
+  - Interpolation images: -67 dBc at +-50 kHz, -80 dBc at +-100 kHz.
+  - The self-check decodes the transmitted IQ back to the text before
+    anything is keyed.
+- **`examples/ble_beacon.py`**: an ADV_NONCONN_IND on channel 37 with the
+  name as its Complete Local Name. Packet layer written from the Core
+  Specification (Vol 6, Part B):
+  - The CRC-24 matches scapy's `BTLE.compute_crc` on 43 random PDUs.
+  - The whitening matches the per-channel table of the JiaoXianjun/BTLE
+    HackRF transmitter on all 40 channels. Both sets of reference values are
+    in `tests/test_ble_beacon.py`.
+  - The library's `whiten()` (a Fibonacci LFSR) reproduces BLE whitening
+    only with the reversed taps (7, 3) and a per-channel seed that needs the
+    BLE register to compute, so the example keeps its own spec-literal LFSR.
+  - GFSK at BT 0.5 and h 0.5 through `gfsk_modulate`, with 2 us carrier ramps.
+    The radio is tuned 1 MHz above the channel.
+  - The self-check receives it with `fsk_demod` + `sample_symbols`, and still
+    decodes with a 50 kHz frequency error and noise added.
+  - Writing the tests found a parser crash on a corrupted packet (garbage
+    AdvData lengths); the parser is now bounded.
+- Both beacons dry-run in CI (`test_examples_run`) and refuse an unbounded
+  run.
+- **Still to do:** the on-air results. They go in this log once the Morse
+  ID has been heard on a handheld and the advertisement seen on a phone.
+
 ## 2026-12-27 — Pre-1.0 audit: duplicated code, redundant tests; version 1.0.0
 
 **Library.** A clone scan found almost no copied text (only the intentional
