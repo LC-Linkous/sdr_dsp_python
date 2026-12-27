@@ -11,9 +11,10 @@ that have hooks, but have not been implemented yet.
 
 ## 2026-12-27 — Repository README: usage examples and figures
 
-- The repository `README.md` (the GitHub landing page) now has a "How it
-  fits together" diagram (Mermaid, which GitHub renders), three figures and
-  six usage examples: hearing a station, checking a capture, a QPSK receive
+- The repository `README.md` (the GitHub landing page) now has the badges
+  and layout of hackrfpy's README (table of contents, FAQs, References,
+  Licensing), a plain-text "How it fits together" diagram, three figures
+  and six usage examples: hearing a station, checking a capture, a QPSK receive
   chain, sending a packet, streaming, and error correction. Each example
   was run on its own from `sdr_dsp/`; the printed results in the comments
   are what it prints.
@@ -28,7 +29,12 @@ that have hooks, but have not been implemented yet.
     are expected.
 - The Status section now says how the digital schemes are validated (held
   to theory, chain tested through the channel simulator).
-- `sdr_dsp/README.md`, the PyPI description, is unchanged.
+- `sdr_dsp/README.md`, the PyPI description, gets the same badges, the
+  diagram and the six examples, with every link absolute (PyPI does not
+  resolve relative links) and no images. "What's in the box" now lists the
+  modules added since it was written: IIR filters, equalizers, PLL, squelch,
+  coding and FEC, BER tools and the streaming stages. `twine check` passes
+  on the built wheel and sdist.
 
 ## 2026-12-27 — License GPL-2.0-or-later; pull requests open
 

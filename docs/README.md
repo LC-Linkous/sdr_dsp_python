@@ -1,13 +1,13 @@
 # docs/
 
 Start at the quickstart: [`../sdr_dsp/README.md`](../sdr_dsp/README.md)
-(install, extras, hear a station). Everything here is one layer deeper.
+(install, extras, usage examples). Everything here is one layer deeper.
 
 ## For users
 
 | File | Who it is for |
 |---|---|
-| [`../sdr_dsp/README.md`](../sdr_dsp/README.md) | Anyone starting out: install and the FM quickstart. |
+| [`../sdr_dsp/README.md`](../sdr_dsp/README.md) | Anyone starting out: install, extras, and short usage examples. This is also the PyPI page. |
 | [`MODULATIONS.md`](MODULATIONS.md) | Deciding whether your signal is covered, and what "supported" means for it. |
 | [`EXAMPLES.md`](EXAMPLES.md) | Finding the example script that does what you want, and what it needs to run. |
 | [`HARDWARE.md`](HARDWARE.md) | HackRF One owners: what the board can and can't do, and why it shapes the demods. |
