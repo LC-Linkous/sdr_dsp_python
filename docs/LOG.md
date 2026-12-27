@@ -9,6 +9,232 @@ that have hooks, but have not been implemented yet.
 
 
 
+## 2026-12-24 — Test audit: mutation testing the DSP core
+
+Question asked: do the tests check what the code is SUPPOSED to do, or were
+they written around what it does? Method: mutation testing. Small bugs were
+injected one at a time into the 37 DSP modules (core/ and stream/; not
+gain_search, link, io, sources or sinks): a flipped operator, a changed
+constant or comparison, np.abs swapped for np.real. 3,080 mutants in all.
+Each ran against the tests that execute its line, from per-test coverage. A
+mutant no test notices marks a test that cannot see that bug. Slow tool and
+example tests were left out of the runs, so a function that only an example
+checks counts as unchecked.
+
+**Starting point (the suite as of patch 10):**
+
+- 1,607 killed, 859 survived, 454 never executed by any test. Of those 454,
+  159 were module-level tables, which coverage cannot attribute to a test;
+  run separately, 139 of them were killed.
+- Among mutants that ran, 65 % were caught.
+
+**Where the suite was blind** (each now has a test against a derived or
+published value, and was re-checked by re-applying the mutant):
+
+- Loop dynamics. loop_bw and damping were never tied to what they promise:
+  a loop 12 % wider, or beta 14 % off, passed every test. New tests:
+  - the carrier loop's noise bandwidth: jitter gain 2*loop_bw, to 1 % at
+    0.01 and 4.5 % at 0.05;
+  - the type-2 ramp error R/beta, matched to 5 digits on the carrier loop
+    and the PLL.
+  The gain formula was copied three times (carrier_recovery, symbol_sync,
+  pll); it is now one function, `_loop_gains`, so those tests cover all three.
+- The channelizer:
+  - channelize's filter width (bw*2 in place of bw/2 passed);
+  - its decimation policy;
+  - the causal bank's gain, rate and per-frame phase. The default bank
+    takes a different code path, so its causal twin was barely run.
+- The impairment forward model:
+  - device CFO sign and scale;
+  - the PA polynomial;
+  - phase-noise variance and mean.
+- Feature estimators: the evm_stats moments against scipy.stats,
+  iq_image_ratio's exact value, estimate_iq_imbalance's accuracy, and the
+  phase-noise estimator with a varying reference and with none.
+- Demod details:
+  - AM with the carrier out of phase;
+  - SSB opposite-sideband rejection;
+  - the DSB-SC BFO;
+  - BPSK phase normalization;
+  - the QPSK and 16-QAM decision points;
+  - DSSS despread scale;
+  - FSK smoothing with a non-zero threshold;
+  - sample_symbols' centre phase and its active mask;
+  - unterminated Viterbi decoding and its corrected count;
+  - Manchester decoding at either chip offset.
+- Measurement:
+  - capture_health peak (on Q and on negative rails);
+  - channel_excess_db against a known in-band/annulus ratio;
+  - occupied_bandwidth's inclusive count;
+  - estimate_cfo at any tone phase (a tone at pi/2 exposed it);
+  - find_bursts at the record edges and its automatic threshold.
+- Framing: frames at every bit offset (scanning by 2 passed), the preamble,
+  the 255-byte limit, and the sync word 0xE589. The sync word is now
+  documented as part of the frame format and its autocorrelation is checked.
+- Filters:
+  - SOS group delay;
+  - complex-tap responses;
+  - Butterworth band edges at -3 dB;
+  - real-notch width.
+- Shaping and modulators:
+  - rrc_taps' singular point t = 1/(4*beta), never reached before, checked
+    by continuity and by RRC*RRC being zero-ISI;
+  - GMSK's 99 % bandwidth against Murota & Hirade's table;
+  - GFSK pulse symmetry;
+  - non-Gray QPSK;
+  - ssb_modulate amplitude.
+- Each equalizer constellation, the CMA modulus, the squelch time constant
+  and hang, the spectrogram axes, add_noise SNR on a non-constant signal,
+  and apply_channel's phase-only and scale-only paths.
+
+**Code defects found:** one. `to_db` cast its input to float before taking
+the magnitude, so a complex value lost its imaginary part (to_db(0.5j) read
+-200 dB, with only a numpy ComplexWarning). It now takes |x| first. In every
+other case the code met the derived value as soon as a test asked; the
+tests were weak, not the code. Docstrings also gained:
+- bpsk_demod's `normalize_phase` and its 180 degree ambiguity;
+- what cutoff_hz means for each IIR type (the stopband START for cheby2).
+
+**My own tests from earlier today, found wanting:**
+
+- The GFSK test was rewritten after it failed: the 99 % bandwidth turned
+  out only 13 % narrower than FSK's, not 20 %. That is the published value,
+  so the code was right and the threshold was mine. The test now asserts
+  the published table.
+- Several thresholds were picked by eye: the PLL, peak hold, Viterbi, the
+  equalizer, the PA. Each now asserts a derived value. The Viterbi test, for
+  example, now checks the K=7 union bound.
+- One test asserted the library is BAD (FSK without channel_bw_hz is far
+  from theory). It would fail the day someone improves it, so it is
+  removed; the docstring keeps the measurement.
+- My own derivations went wrong three times: the median of a minimum is
+  (mu/N)*ln 2 (wrong sign), a mean's standard deviation (wrong by 10x), and
+  where the lead-in symbol falls. Each was caught because the measurement
+  disagreed, and each fix was checked against the measurement, not the
+  other way round.
+
+**Final state:**
+
+- About 2,100 mutants killed and about 590 survive; 78 % of the mutants
+  that run are caught.
+- The survivors were all reviewed. 284 are mechanical: validation-boundary
+  flips (126), exact-tie flips such as < vs <= (89), empty-input paths
+  (31), message text (20) and numerical floors (18).
+- The rest are:
+  - equivalent mutants, such as metric offsets in Viterbi,
+    reshape(-1) vs (-2), 1/c = conj(c) for unit chips, angle of a scaled
+    analytic signal, or a k-means start point;
+  - tuning constants of heuristics, such as filter tap counts, stereo pilot
+    windows, lock-detector windows, Morse timing margins and the random-draw
+    ranges of virtual devices;
+  - the AGC's undocumented start-up state.
+  None is a behaviour the docs promise.
+
+## 2026-12-24 — DSP baseline: every digital demod against theory; the gaps filled
+
+The release was paused to check that the DSP itself is right, not just
+self-consistent. Until now no test compared a demodulator with theory: each
+passed its own noiseless round trip.
+
+**Theory tests (tests/test_ber_theory.py, tests/test_dsp_reference.py).**
+Each digital demod's BER in AWGN at two Eb/N0 points, required within
+0.5 dB of the closed-form curve:
+
+- On theory from the start: BPSK, QPSK, 8-PSK, 16-QAM, DBPSK, DQPSK. Also
+  `psd`, which is identical to `scipy.signal.welch` and reads true noise
+  density and full-scale tones correctly. The FIR designs meet spec
+  (-6 dB at the cutoff, >50 dB stopband), and `fir_apply` matches `lfilter`.
+- **OOK was 4-6 dB off.** `ook_slice`'s automatic threshold was the midpoint
+  of the envelope's min and max, and the max is a noise peak (BER 1.4e-2 at
+  12 dB, theory 1.8e-4). It now sits between the two cluster means (1-D
+  k-means, `core/demod/_levels.py`) and is on theory. `nask_slice` (min..max
+  spread) and `fsk_demod_nlevel` (2nd-98th percentile spread) had the same
+  flaw and the same fix.
+- **FSK was ~6 dB off** (6e-3 at 14 dB, theory 2e-6), with or without
+  smoothing. Averaging instantaneous frequency over a symbol only uses the
+  phase at its two ends, so the noise of the full sample rate goes straight
+  through. Smoothing the lag product before the angle didn't help either. A
+  noncoherent correlator was on theory, and so was the existing
+  discriminator once the IQ is lowpassed to Carson's bandwidth. That is the
+  fix: `fsk_demod(..., channel_bw_hz=)`, also on `fsk_demod_nlevel`. The
+  examples that run FSK in noise now pass it, and `fsk_decoder.py` measures
+  it with `occupied_bandwidth`.
+- **Full receive chain** (RRC at 4 sps, fractional timing offset, CFO and
+  phase, matched filter, Gardner, Costas): 0.2-0.5 dB from theory. That is
+  the timing loop's jitter at loop_bw 0.01 (0.05 dB at 0.002; ideal sampling
+  is on theory). BPSK at 3 dB Eb/N0 slipped a symbol 4 times in 200k at 0.01,
+  never at 0.005. Both numbers are now in `symbol_sync`'s docstring.
+
+All four OOK/FSK/level tests fail on the previous code.
+
+**Added**, each tested against a measured property, not just a round trip
+(tests/test_dsp_additions.py):
+
+- Filters: `design_bandstop`; `design_iir` (Butterworth, Chebyshev I/II,
+  elliptic, Bessel, as SOS); `iir_apply`, `iir_apply_zero_phase` and
+  `StreamingIIR` (bit-exact with the whole-record call); a complex
+  single-frequency `notch` (removes +f only, the mirror untouched to 0.1 dB;
+  >40 dB rejection; -3 dB at +/- bw/2); `frequency_response` with group delay.
+- `correct_iq_imbalance`: the exact inverse for a known imbalance, or blind.
+  The blind version takes the root of E[y^2] = 0, which works at any carrier
+  phase: a tone's image goes from -25 dB to below -60 dB.
+- `lms_equalize` (normalized LMS, trained then decision-directed) and
+  `cma_equalize`. 16-QAM through a 4-tap multipath channel: 5+ % BER
+  unequalized, < 1e-3 equalized.
+- Coding: Manchester (802.3 and Thomas, finds the chip offset), differential,
+  Hamming(7,4), the K=7 (171,133) convolutional code with hard and soft
+  Viterbi (4 dB Eb/N0: soft < 1e-3, uncoded 1.25e-2), LFSR sequences
+  (reproduces the 802.11 scrambler sequence), whitening, self-synchronizing
+  scrambling.
+- Modulators for every demod that lacked one: 8-PSK, 16-QAM, DBPSK, DQPSK,
+  M-ASK, M-FSK, plus GFSK (Gaussian taps; >15 dB less out-of-band power than
+  FSK) and MSK. They match the theory tests' independent reference mappers.
+- `bit_error_rate` (finds shift and inversion) and `ber_theory`.
+- `squelch` (vectorized hysteresis and hang).
+- Resampling: `resample_fractional` (cubic Farrow; < -50 dB error for content
+  below fs/8, antialiased when decimating) and `cic_decimate` (unity DC,
+  >100 dB null at the output-rate alias, the textbook -2.7 dB droop at
+  1/4 of the output rate).
+- `psd(average="max"|"min"|"median")`.
+- `pll`: locks to a tone, tracks a chirp with < 0.05 rad standing error.
+
+The version stays 0.3.0: nothing has been published, so the first release
+simply includes all of it.
+
+## 2026-12-24 — Second bench session: the fixes hold; two bench-tool measurements fixed
+
+`bench_session.py --station 95.1e6 --antenna-off` with patch 8 applied:
+
+- **Gain search:** it now picks LNA 40 / VGA 8 / amp on for 95.1 MHz, with
+  the ADC driven (45 counts in the grid's amp point), not the starved pick.
+- **Quiet search:** it found 76.25 MHz (channel +0.8 dB, image rejection
+  -48 dB). With that frequency the no-antenna check could finally compare:
+  floor -46.2 dBFS without the antenna, and the antenna adds 8.3 dB of
+  noise.
+- **Live:** 20 s, 0 overruns, pilot +26.5 dB, RDS +20.5 dB.
+- **The VGA threshold holds.** On 97.9 MHz the pilot rises steeply with
+  VGA up to ~12-20 counts (+10 dB at 2 counts, +34 dB at 12, +36 at 20),
+  then flattens (+0.4 dB from 39 to 79 counts). The 95.1 MHz series still
+  gains +2 dB between 16 and 61 counts, which is why `SCORE_MIN_COUNTS`
+  is a floor and the level walk still runs afterwards. On weak 97.1 MHz the
+  pilot is flat (11-13 dB) from LNA 16 to 40 and across VGA: what limits it
+  is the antenna's own noise, not the receiver's.
+
+The bench tool still measured two things wrongly:
+
+- `check_live` fed the chain hackrfpy's raw 2,518-sample pieces. It
+  therefore still reported 63 % load, and flagged 1,120 "late" 1.3 ms
+  pieces, which the pipe absorbs (0 overruns). The chain now gets 0.125 s
+  blocks through a new `examples/hackrf_capture.reblock()`, the same
+  re-blocking `HackRFCapture` uses. The pipe piece count is still
+  reported, and single slow blocks are only noted.
+- The gain grid was centred on the search's gain. For 95.1 MHz that was
+  VGA 8 with the amp on, so the amp-off LNA series sat at 2-9 counts: all
+  of its points were unusable, and the report printed "LNA None". The grid
+  now walks the VGA to ~45 counts first (`drive_vga`). Its LNA and amp
+  points hold the total gain (the amp is ~14 dB in both runs), so the ADC
+  level stays put and only the front end changes.
+
 ## 2026-12-23 — First bench session: gain search, live chain and quiet search fixed
 
 `tools/bench_session.py --station 95.1e6 --antenna-off --ism433` on the

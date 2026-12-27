@@ -65,7 +65,8 @@ core never imports a device.
   library);
 - a flowgraph engine or scheduler;
 - a full-duplex / real-time radio stack;
-- a forward-error-correction (FEC) library;
+- a protocol-stack implementation (it has the FEC, scrambling and line codes
+  that protocols are built from, not any particular standard's framing);
 - a wideband/distributed capture system.
 
 These omissions are intentional and keep the library a library. They are "the
@@ -155,18 +156,31 @@ nothing from `core`.
 
 ### core/ — pure DSP (numpy + scipy only)
 - **util.py** — `to_db`, `from_db`, `normalize`, `DB_EPSILON`.
-- **filters.py** — `design_lowpass/bandpass/highpass` (scipy designs taps),
-  `fir_apply`, `fir_apply_centered` (the library applies them).
+- **filters.py** — `design_lowpass/bandpass/highpass/bandstop` (scipy designs
+  taps), `fir_apply`, `fir_apply_centered` (the library applies them);
+  `design_iir` (second-order sections), `iir_apply`, `iir_apply_zero_phase`;
+  `notch` (complex, single-frequency); `frequency_response`.
 - **resample.py** — `decimate`, `interpolate`, `resample_poly` (own polyphase,
-  verified vs scipy).
+  verified vs scipy), `resample_fractional` (any ratio, cubic Farrow),
+  `cic_decimate`.
+- **iq_correction.py** — `correct_iq_imbalance` (known or blind).
+- **equalize.py** — `lms_equalize` (trained, then decision-directed),
+  `cma_equalize` (blind).
+- **coding.py** — Manchester and differential coding, Hamming(7,4),
+  `conv_encode` / `viterbi_decode` (K=7 r=1/2, hard or soft), `lfsr_sequence`,
+  `whiten`, `scramble` / `descramble`.
+- **ber.py** — `bit_error_rate` (with alignment and inversion search),
+  `ber_theory` (AWGN curves for every digital demod).
+- **squelch.py** — `squelch` (power-gated output with hysteresis and hang).
 - **mixing.py** — `frequency_shift`, `tune_to_baseband`, `remove_dc`.
-- **spectral.py** — `psd`, `spectrogram`, `get_window`.
+- **spectral.py** — `psd` (mean, peak-hold, min, median), `spectrogram`,
+  `get_window`.
 - **measure.py** — `power_dbfs`, `snr_db`, `occupied_bandwidth`, `find_bursts`,
   `estimate_cfo`, `estimate_fm_cfo`, `correct_fm_cfo`, `capture_health`,
   `fm_pilot_excess_db`.
 - **detect.py** — `matched_filter`, `correlate`, `convolve`, `detect_peak`.
 - **sync.py** — `carrier_recovery` (Costas/decision-directed), `symbol_sync`
-  (Gardner/early-late/Mueller-Müller), `LoopDiagnostics`.
+  (Gardner/early-late/Mueller-Müller), `LoopDiagnostics`, `pll`.
 - **agc.py** — `agc`, `AGC` (opt-in, reversible: returns gain trace).
 - **gain_search.py** — `GainModel`, `GainStage`, `hackrf_gain_model`,
   `rtlsdr_gain_model`, `search_gain_model`, `search_gain`, `peak_counts`
@@ -195,8 +209,9 @@ nothing from `core`.
     fsk.py, psk.py (bpsk/qpsk/psk8/dbpsk/dqpsk), qam.py (qam16),
     spread.py (dsss/fhss), timing.py (edges/symbol-rate/slicing).
 - **modulate/** — the modulator package (mirror of demod/):
-  - analog.py (fm/am/ssb), digital.py (ook/fsk/bpsk/qpsk), shaping.py
-    (rrc_taps/upsample/pulse_shape).
+  - analog.py (fm/am/ssb), digital.py (ook/nask/fsk/fsk_nlevel/gfsk/msk/
+    bpsk/dbpsk/qpsk/dqpsk/psk8/qam16), shaping.py
+    (rrc_taps/gaussian_taps/upsample/pulse_shape).
 
 ### sources/ — receive-side device seam
 - **base.py** — `IQSource` protocol, `ArraySource`.
@@ -341,6 +356,11 @@ Functions without the switch, and what they do:
 | Function | Delay |
 |---|---|
 | `fir_apply`, `StreamingFIR` | Causal: `(len(taps) - 1) / 2` samples for a linear-phase filter. `StreamingFIR` matches `fir_apply` exactly. |
+| `iir_apply`, `StreamingIIR`, `notch` | Causal IIR: a frequency-dependent delay (nonlinear phase), largest near a cutoff or the notch. `StreamingIIR` matches `iir_apply` exactly. |
+| `iir_apply_zero_phase` | None (forward-backward); the magnitude response is applied twice. |
+| `resample_fractional` | None: output `k` is input time `k / ratio`. |
+| `cic_decimate` | Causal: `stages * (factor * delay - 1) / 2` input samples. |
+| `squelch` | Causal: the decision at sample `n` uses the power smoothed up to `n`, so it opens about one `time_constant` after a signal starts. |
 | `fir_apply_centered`, `pulse_shape` | None: the centred counterpart of `fir_apply`. (Two functions rather than a flag, because only the causal one can be reproduced block by block.) |
 | `StreamingResampler` | Output is aligned, like `resample_poly`, but arrives `latency_samples` input samples late because it waits for look-ahead; `flush()` emits the tail. |
 | `fm_stereo_decode` | None: every internal filter is centred, which the pilot-locked detection requires. |
@@ -493,18 +513,18 @@ must recover `x` exactly (digital: bit-exact; analog: high correlation). The bit
 and symbol conventions MUST match the demodulator (this is the #1 source of bugs
 — see the BPSK convention story in the development notes).
 
-### 9.4 Step-by-step: adding a new digital scheme (worked example: MSK)
+### 9.4 Step-by-step: adding a new digital scheme (worked example: OQPSK)
 
 1. **Write the modulator** in `core/modulate/digital.py`:
    ```python
-   def msk_modulate(bits, sample_rate, samples_per_symbol):
-       """MSK: continuous-phase FSK with deviation = rate/4. OUR code."""
+   def oqpsk_modulate(bits, samples_per_symbol, pulse_shaping=False):
+       """Offset QPSK: Q delayed half a symbol. OUR code."""
        # ... implement; return complex64
    ```
-2. **Write the demodulator** in `core/demod/fsk.py` (MSK is an FSK variant):
+2. **Write the demodulator** in `core/demod/psk.py` (OQPSK is a QPSK variant):
    ```python
-   def msk_demod(iq, sample_rate, samples_per_symbol):
-       """Inverse of msk_modulate. Returns recovered bits."""
+   def oqpsk_demod(iq, samples_per_symbol):
+       """Inverse of oqpsk_modulate. Returns DemodResult(bits, soft)."""
        # ... implement
    ```
    Match conventions: decide bit→symbol mapping once and use it on both sides.
@@ -512,9 +532,9 @@ and symbol conventions MUST match the demodulator (this is the #1 source of bugs
    package `__all__`, then to `core/__init__.py`'s imports and `__all__`.
 4. **Write the round-trip test** in `tests/test_modulate.py`:
    ```python
-   def test_msk_roundtrip(bits):
-       iq = msk_modulate(bits, 1e6, 20)
-       rec = msk_demod(iq, 1e6, 20)
+   def test_oqpsk_roundtrip(bits):
+       iq = oqpsk_modulate(bits, 8)
+       rec = oqpsk_demod(iq, 8).bits
        assert np.mean(rec[:len(bits)] != bits) == 0   # BER 0
    ```
 5. **Test through the channel** — confirm it degrades gracefully:
@@ -522,8 +542,12 @@ and symbol conventions MUST match the demodulator (this is the #1 source of bugs
    rx = apply_channel(iq, sample_rate=1e6, snr_db=20, seed=0)
    # demod rx, assert acceptable BER
    ```
+   and against theory: add it to `tests/test_ber_theory.py` with its
+   closed-form curve (`ber_theory`), so a demod that "works" but is several
+   dB worse than it should be fails.
+   ```
 6. **Test through framing** — confirm a packet survives:
-   `build_frame → msk_modulate → (channel) → msk_demod → find_frames`.
+   `build_frame → oqpsk_modulate → (channel) → oqpsk_demod → find_frames`.
 7. **Add an example** in `examples/` if it's demonstration-worthy.
 
 ### 9.5 Step-by-step: adding a new analog scheme
@@ -632,17 +656,20 @@ channels have multipath, fading, phase noise, non-integer/​drifting delay,
 frequency-dependent response, and non-Gaussian interference. The chain passing in
 simulation does **not** prove it passes on hardware (see §12).
 
-### 11.3 Simple demod paths are not sensitivity-optimized
-The example chains use one-sample-per-symbol slicing without matched filtering in
-several places. They work at moderate SNR and degrade earlier than a
-matched-filter receiver would. This is honest (it's what the simple chain does)
-but means the demonstrated SNR thresholds are conservative, not the best
-achievable.
+### 11.3 Simple demod paths are not all sensitivity-optimized
+The demods themselves are held to theory (tests/test_ber_theory.py), but only
+when they are used as the tests use them: matched filtering before the
+symbol-domain demods, and `channel_bw_hz` for the FSK discriminator. Some
+example chains slice one sample per symbol without a matched filter; they work
+at moderate SNR and degrade earlier than a matched-filter receiver would, so
+their SNR thresholds are conservative, not the best achievable.
 
-### 11.4 No forward error correction
-There is no FEC. The CRC *detects* errors; it does not *correct* them. Reliability
-comes from retransmission (ARQ), not coding. On a link where retransmission is
-expensive, this is a limitation.
+### 11.4 The link layer does not use FEC
+`core.coding` has Hamming(7,4) and the K=7 convolutional code with Viterbi
+decoding, but the link protocol (framing + ARQ) does not apply them: its CRC
+*detects* errors and reliability comes from retransmission. Code the payload
+bits yourself before `build_frame` if retransmission is expensive on your
+link.
 
 ### 11.5 Sequence-number width caps the window
 The protocol header packs `seq` in one byte, so `seq_mod <= 256` and hence

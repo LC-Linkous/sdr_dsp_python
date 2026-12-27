@@ -113,6 +113,24 @@ Return the first n_samples of the array (all of it if it is shorter).
 
 
 
+### class `BERResult`
+
+ber: errors / bits. errors, bits: the counts. shift: received-stream
+offset that gave the best alignment (rx[shift + i] compared with tx[i]).
+inverted: True when the best match was the complement (a 180-degree
+phase ambiguity); errors then counts against the complement.
+
+
+**Attributes:**
+
+- `ber`: `ForwardRef('float')`
+- `errors`: `ForwardRef('int')`
+- `bits`: `ForwardRef('int')`
+- `shift`: `ForwardRef('int')`
+- `inverted`: `ForwardRef('bool')`
+
+
+
 ### class `Calibration`
 
 A dBFS->dBm offset plus the conditions it was measured under.
@@ -208,6 +226,36 @@ soft: per-symbol decision information; its meaning depends on the demod
 
 
 
+### class `EqualizerResult`
+
+output: equalized symbols (complex64), one per input symbol, aligned
+with the input (the centre tap is the reference). taps: the final
+weights. error: |error| per symbol (float64): it falls as the equalizer
+converges; its tail is the residual (noise + unremoved ISI).
+
+
+**Attributes:**
+
+- `output`: `ForwardRef('np.ndarray')`
+- `taps`: `ForwardRef('np.ndarray')`
+- `error`: `ForwardRef('np.ndarray')`
+
+
+
+### class `FECResult`
+
+bits: decoded data bits. corrected: number of bit errors the decoder
+corrected (Hamming) or the number of received code bits that disagree
+with the re-encoded decision (Viterbi): a channel-error estimate.
+
+
+**Attributes:**
+
+- `bits`: `ForwardRef('np.ndarray')`
+- `corrected`: `ForwardRef('int')`
+
+
+
 ### class `FileSource`
 
 An IQSource backed by a SigMF recording on disk.
@@ -254,6 +302,27 @@ the whole file.
 |---|---|---|
 | `n_samples` | `int` | *required* |
 
+
+
+
+### class `FrequencyResponse`
+
+A filter's response on a frequency grid.
+
+freqs_hz:            the grid (0..sample_rate/2 for real taps; the full
+                     -fs/2..fs/2 for complex taps).
+magnitude_db:        20*log10|H|.
+phase_rad:           unwrapped phase.
+group_delay_samples: -d(phase)/d(omega), in samples (a linear-phase FIR
+                     reads (len(taps)-1)/2 everywhere).
+
+
+**Attributes:**
+
+- `freqs_hz`: `ForwardRef('np.ndarray')`
+- `magnitude_db`: `ForwardRef('np.ndarray')`
+- `phase_rad`: `ForwardRef('np.ndarray')`
+- `group_delay_samples`: `ForwardRef('np.ndarray')`
 
 
 
@@ -338,6 +407,38 @@ lock). Useful for plotting convergence outside the library.
 - `estimate`: `np.ndarray`
 - `lock`: `np.ndarray`
 - `locked`: `bool`
+
+
+
+### class `ManchesterResult`
+
+bits: the decoded bits. invalid: per-bit mask, True where the chip
+pair had no transition (00 or 11): a chip error or lost alignment; the
+bit there is a guess. offset: the chip offset (0 or 1) decoded from.
+
+
+**Attributes:**
+
+- `bits`: `ForwardRef('np.ndarray')`
+- `invalid`: `ForwardRef('np.ndarray')`
+- `offset`: `ForwardRef('int')`
+
+
+
+### class `PLLResult`
+
+output: the input de-rotated by the loop's phase (a locked tone sits
+at 0 Hz, phase 0; complex64). phase_rad: the NCO phase per sample.
+freq_hz: the NCO frequency per sample (the tracked tone's frequency
+once locked). error: the phase detector output (radians).
+
+
+**Attributes:**
+
+- `output`: `ForwardRef('np.ndarray')`
+- `phase_rad`: `ForwardRef('np.ndarray')`
+- `freq_hz`: `ForwardRef('np.ndarray')`
+- `error`: `ForwardRef('np.ndarray')`
 
 
 
@@ -476,6 +577,22 @@ affecting what the next stage sees.
 | `fn` | `Callable[[np.ndarray], Any]` | *required* |
 | `name` | `str | None` | `None` |
 
+
+
+
+### class `SquelchResult`
+
+output: the input with closed stretches set to zero (same dtype policy
+as the input: complex64 for IQ, float64 for real). open: boolean mask,
+True where the squelch was open. power_dbfs: the smoothed power the
+decision was made on (float64, per sample).
+
+
+**Attributes:**
+
+- `output`: `ForwardRef('np.ndarray')`
+- `open`: `ForwardRef('np.ndarray')`
+- `power_dbfs`: `ForwardRef('np.ndarray')`
 
 
 
@@ -685,6 +802,56 @@ to test how the link holds up before any hardware.
 
 
 
+### `ber_theory(modulation: 'str', ebn0_db: 'Any') -> 'np.ndarray'`
+
+Theoretical AWGN bit error rate at ``ebn0_db`` (scalar or array).
+
+modulation: "bpsk", "qpsk" (Gray), "8psk" (Gray, nearest-neighbour
+approximation, tight above ~4 dB), "16qam" (Gray, same approximation),
+"dbpsk", "dqpsk" (Gray, exact), "fsk_coherent", "fsk_noncoherent"
+(orthogonal binary FSK), "ook_noncoherent" (envelope detection at the
+optimum threshold; Eb is the AVERAGE energy per bit).
+Returns float64 with the shape of ebn0_db.
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `modulation` | `str` | *required* |
+| `ebn0_db` | `Any` | *required* |
+
+
+**Returns:** `np.ndarray`
+
+
+
+### `bit_error_rate(bits: 'Any', received: 'Any', max_shift: 'int' = 0, allow_inversion: 'bool' = False) -> 'BERResult'`
+
+Count bit errors between transmitted ``bits`` and ``received``.
+
+max_shift:       also try offsets of the received stream from -max_shift
+                 to +max_shift and report the best (a demod that drops or
+                 adds a few start-up symbols). 0 compares as given.
+allow_inversion: also try the complemented received bits (BPSK/Costas
+                 phase ambiguity).
+Only the overlap is counted; with a shift that is fewer than len(bits).
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `bits` | `Any` | *required* |
+| `received` | `Any` | *required* |
+| `max_shift` | `int` | `0` |
+| `allow_inversion` | `bool` | `False` |
+
+
+**Returns:** `BERResult`
+
+
+
 ### `bpsk_demod(iq: 'Any', normalize_phase: 'bool' = True) -> 'DemodResult'`
 
 Demodulate binary phase-shift keying (coherent-ish). OUR code.
@@ -695,6 +862,12 @@ a SIMPLE demod: it assumes the signal is already carrier-aligned (no Costas
 loop / carrier recovery). For captures with a residual carrier offset,
 correct it first (see estimate_cfo / frequency_shift) -- the library does
 not auto-recover the carrier.
+
+normalize_phase: remove a CONSTANT phase offset first, by rotating by
+-angle(mean(iq**2))/2. Squaring removes the data, so this works on any
+bit pattern, but it cannot tell theta from theta + pi: an offset beyond
++/-90 degrees comes out inverted (all bits flipped). Resolve that with a
+known preamble or use DBPSK. It does nothing for a frequency offset.
 
 Returns DemodResult(bits, soft): bits uint8 (0/1), soft the real-part
 decision statistic (useful for confidence / plotting a constellation).
@@ -927,6 +1100,60 @@ Delay (compensate_delay):
 
 
 
+### `cic_decimate(iq: 'Any', factor: 'int', stages: 'int' = 3, delay: 'int' = 1) -> 'np.ndarray'`
+
+Cascaded integrator-comb decimator, unity DC gain. OUR code.
+
+The multiplier-free decimator that FPGAs and SDR firmware use for large
+rate changes: ``stages`` moving sums of length factor*delay, then keep
+every ``factor``-th sample. Its response is |sinc|^stages: nulls at
+every multiple of the output rate (where aliases would land), but a
+passband droop (-0.7 dB at 1/8 of the output rate, -2.7 dB at 1/4 for 3
+stages). Use it for the big first step and a short FIR (decimate, or
+frequency_response to design a droop compensator) for the last 2-4x.
+Computed as running sums in float64 (no integer wrap to manage).
+Causal: delay of stages*(factor*delay - 1)/2 input samples.
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `iq` | `Any` | *required* |
+| `factor` | `int` | *required* |
+| `stages` | `int` | `3` |
+| `delay` | `int` | `1` |
+
+
+**Returns:** `np.ndarray`
+
+
+
+### `cma_equalize(symbols: 'Any', num_taps: 'int' = 11, mu: 'float' = 0.001, modulus: 'float | None' = None) -> 'EqualizerResult'`
+
+Constant-modulus (Godard p=2) blind equalizer. OUR code.
+
+Adapts so that |output|^2 approaches ``modulus`` (default 1, right for
+any PSK; for 16-QAM use E|s|^4 / E|s|^2 = 1.32 in unit-power scale).
+Phase-blind: the output can be rotated by any constant, so follow with
+carrier_recovery (or resolve against a known preamble). The input is
+scaled to unit rms first. mu around 1e-3..1e-2; too large diverges.
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `symbols` | `Any` | *required* |
+| `num_taps` | `int` | `11` |
+| `mu` | `float` | `0.001` |
+| `modulus` | `float | None` | `None` |
+
+
+**Returns:** `EqualizerResult`
+
+
+
 ### `compute_cal_offset(iq: 'Any', known_dbm: 'float', frequency_hz: 'float | None' = None, conditions: 'dict[str, Any] | None' = None, notes: 'str' = '', drift_warn_hz: 'float' = 5000000.0) -> 'Calibration'`
 
 Derive a calibration from a measurement of a KNOWN-power reference.
@@ -967,6 +1194,29 @@ against, and the "offset" would be infinite or meaningless.
 
 
 **Returns:** `Calibration`
+
+
+
+### `conv_encode(bits: 'Any', polys: 'Any' = (121, 91), constraint_length: 'int' = 7, terminate: 'bool' = True) -> 'np.ndarray'`
+
+Convolutional encoder. Rate 1/len(polys); outputs are interleaved
+(g0, g1, ... per input bit). Generators in the usual octal convention:
+the MSB taps the current input. The default is the K = 7 (171, 133)
+code. terminate=True appends K-1 zeros so the trellis ends in state 0
+(``viterbi_decode(..., terminated=True)``).
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `bits` | `Any` | *required* |
+| `polys` | `Any` | `(121, 91)` |
+| `constraint_length` | `int` | `7` |
+| `terminate` | `bool` | `True` |
+
+
+**Returns:** `np.ndarray`
 
 
 
@@ -1019,6 +1269,43 @@ too low), returns the input unchanged with ``cfo_hz = 0.0``.
 
 
 **Returns:** `tuple[np.ndarray, float]`
+
+
+
+### `correct_iq_imbalance(iq: 'Any', gain_db: 'float | None' = None, phase_deg: 'float | None' = None) -> 'np.ndarray'`
+
+Remove I/Q gain and phase imbalance. OUR code.
+
+Known imbalance (gain_db and phase_deg given, in add_iq_imbalance's
+convention): the exact inverse,
+``s = (conj(alpha)*r - beta*conj(r)) / (|alpha|^2 - |beta|^2)``.
+
+Blind (both None): ``y = r + w*conj(r)`` with w chosen so that
+``E[y^2] = 0``, the smaller root of
+``conj(c)*w^2 + 2*P*w + c = 0`` (``c = E[r^2]``, ``P = E[|r|^2]``).
+For a proper signal (``E[s^2] = 0``: QPSK, M-PSK for M > 2, QAM, FSK,
+noise, any mix of signals at different frequencies) that removes the
+image completely, whatever the carrier phase. The result is the true
+signal times a complex constant close to 1 (an amplitude and rotation
+that the rest of a receiver absorbs anyway).
+
+Blind correction is WRONG for an improper signal: BPSK, OOK, AM, a lone
+tone at 0 Hz -- their E[s^2] is not zero, and the correction would
+"remove" part of the signal. A wideband capture with several signals is
+proper even if one of them is BPSK. Remove DC first (remove_dc): a DC
+offset is improper too.
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `iq` | `Any` | *required* |
+| `gain_db` | `float | None` | `None` |
+| `phase_deg` | `float | None` | `None` |
+
+
+**Returns:** `np.ndarray`
 
 
 
@@ -1123,6 +1410,30 @@ differential product (sign gives the bit, magnitude gives confidence).
 
 
 
+### `dbpsk_modulate(bits: 'Any', samples_per_symbol: 'int' = 1, pulse_shaping: 'bool' = False, beta: 'float' = 0.35, span_symbols: 'int' = 8, pad_symbols: 'int' = 0) -> 'np.ndarray'`
+
+Differential BPSK: bit 1 flips the phase by pi, bit 0 keeps it.
+A reference symbol (phase 0) goes first, so N bits give N + 1 symbols;
+dbpsk_demod returns the N bits from them. Needs no carrier phase on
+receive.
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `bits` | `Any` | *required* |
+| `samples_per_symbol` | `int` | `1` |
+| `pulse_shaping` | `bool` | `False` |
+| `beta` | `float` | `0.35` |
+| `span_symbols` | `int` | `8` |
+| `pad_symbols` | `int` | `0` |
+
+
+**Returns:** `np.ndarray`
+
+
+
 ### `decimate(iq: 'Any', factor: 'int', half_len: 'int' = 10, compensate_delay: 'bool' = True) -> 'np.ndarray'`
 
 Lowpass then keep every ``factor``-th sample. OUR code (via resample).
@@ -1173,9 +1484,53 @@ blocks.
 
 
 
+### `descramble(bits: 'Any', taps: 'Any' = (7, 4), seed: 'Any' = None) -> 'np.ndarray'`
+
+Inverse of ``scramble``: x[n] = y[n] XOR y[n - d1] XOR ... A wrong
+seed only corrupts the first m (= max tap) bits.
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `bits` | `Any` | *required* |
+| `taps` | `Any` | `(7, 4)` |
+| `seed` | `Any` | `None` |
+
+
+**Returns:** `np.ndarray`
+
+
+
 ### `design_bandpass(sample_rate: 'float', low_hz: 'float', high_hz: 'float', num_taps: 'int' = 101, window: 'Any' = 'hamming') -> 'np.ndarray'`
 
 Design a bandpass FIR passing low_hz..high_hz. Returns tap coefficients.
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `sample_rate` | `float` | *required* |
+| `low_hz` | `float` | *required* |
+| `high_hz` | `float` | *required* |
+| `num_taps` | `int` | `101` |
+| `window` | `Any` | `'hamming'` |
+
+
+**Returns:** `np.ndarray`
+
+
+
+### `design_bandstop(sample_rate: 'float', low_hz: 'float', high_hz: 'float', num_taps: 'int' = 101, window: 'Any' = 'hamming') -> 'np.ndarray'`
+
+Design a bandstop FIR rejecting low_hz..high_hz. Returns tap coefficients.
+
+Real taps, so on complex IQ it rejects the band at BOTH +f and -f. To
+remove a single interferer at one frequency of a complex signal, use
+``notch`` instead. The length is made odd if it is not (a bandstop must
+pass Nyquist, which an even-length linear-phase FIR cannot).
 
 
 **Parameters:**
@@ -1206,6 +1561,50 @@ Design a highpass FIR. Returns tap coefficients.
 | `cutoff_hz` | `float` | *required* |
 | `num_taps` | `int` | `101` |
 | `window` | `Any` | `'hamming'` |
+
+
+**Returns:** `np.ndarray`
+
+
+
+### `design_iir(sample_rate: 'float', cutoff_hz: 'Any', order: 'int' = 4, btype: 'str' = 'lowpass', ftype: 'str' = 'butter', ripple_db: 'float' = 1.0, stop_db: 'float' = 60.0) -> 'np.ndarray'`
+
+Design an IIR filter as second-order sections. Returns an (n, 6) SOS array.
+
+cutoff_hz: one edge (lowpass/highpass) or [low, high] (bandpass/bandstop).
+           What the edge means depends on the type (scipy's convention):
+           the -3 dB point for "butter" and "bessel"; the end of the
+           ripple band (-ripple_db) for "cheby1" and "ellip"; the START
+           of the stopband (-stop_db) for "cheby2", whose passband
+           therefore ends below cutoff_hz.
+order:     filter order (per edge for band filters, as in scipy).
+ftype:     "butter" (maximally flat), "cheby1" (passband ripple_db),
+           "cheby2" (stopband stop_db down), "ellip" (both: the sharpest
+           for an order), "bessel" (flattest group delay).
+
+Second-order sections, not (b, a) polynomials: a high-order filter in
+polynomial form loses its poles to rounding (an 8th-order Butterworth
+at 1 % of the sample rate is already unstable as (b, a)). Apply with
+``iir_apply`` / ``iir_apply_zero_phase``, inspect with
+``frequency_response``.
+
+An IIR does far more per tap than an FIR, at the price of a nonlinear
+phase (a delay that varies with frequency). Prefer an FIR when the
+signal's phase matters (digital symbols, stereo) and an IIR for cheap,
+sharp audio or envelope filtering.
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `sample_rate` | `float` | *required* |
+| `cutoff_hz` | `Any` | *required* |
+| `order` | `int` | `4` |
+| `btype` | `str` | `'lowpass'` |
+| `ftype` | `str` | `'butter'` |
+| `ripple_db` | `float` | `1.0` |
+| `stop_db` | `float` | `60.0` |
 
 
 **Returns:** `np.ndarray`
@@ -1257,6 +1656,42 @@ else (None, value). Without a threshold, always returns the argmax.
 
 
 
+### `differential_decode(bits: 'Any', initial: 'int' = 0) -> 'np.ndarray'`
+
+x[n] = y[n] XOR y[n-1], with y[-1] = initial. Inverse of
+differential_encode, and indifferent to the stream being inverted (only
+the first bit, which depends on ``initial``, changes).
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `bits` | `Any` | *required* |
+| `initial` | `int` | `0` |
+
+
+**Returns:** `np.ndarray`
+
+
+
+### `differential_encode(bits: 'Any', initial: 'int' = 0) -> 'np.ndarray'`
+
+y[n] = y[n-1] XOR x[n], with y[-1] = initial. Same length as bits.
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `bits` | `Any` | *required* |
+| `initial` | `int` | `0` |
+
+
+**Returns:** `np.ndarray`
+
+
+
 ### `dqpsk_demod(symbols: 'Any') -> 'DemodResult'`
 
 Demodulate differential QPSK. OUR code.
@@ -1276,6 +1711,29 @@ angles for inspection.
 
 
 **Returns:** `DemodResult`
+
+
+
+### `dqpsk_modulate(bits: 'Any', samples_per_symbol: 'int' = 1, pulse_shaping: 'bool' = False, beta: 'float' = 0.35, span_symbols: 'int' = 8, pad_symbols: 'int' = 0) -> 'np.ndarray'`
+
+Differential QPSK: each Gray-coded bit pair is a phase STEP of
+0 / +90 / 180 / -90 degrees (00, 01, 11, 10), dqpsk_demod's convention.
+A reference symbol goes first (N bits -> N/2 + 1 symbols).
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `bits` | `Any` | *required* |
+| `samples_per_symbol` | `int` | `1` |
+| `pulse_shaping` | `bool` | `False` |
+| `beta` | `float` | `0.35` |
+| `span_symbols` | `int` | `8` |
+| `pad_symbols` | `int` | `0` |
+
+
+**Returns:** `np.ndarray`
 
 
 
@@ -1770,6 +2228,27 @@ actually present rather than decoding unconditionally.
 
 
 
+### `frequency_response(filt: 'Any', sample_rate: 'float', n: 'int' = 1024) -> 'FrequencyResponse'`
+
+Response of FIR taps (1-D) or IIR second-order sections ((n, 6)).
+
+For checking a design before using it: where the passband ends, how far
+down the stopband is, how much the delay varies across the band.
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `filt` | `Any` | *required* |
+| `sample_rate` | `float` | *required* |
+| `n` | `int` | `1024` |
+
+
+**Returns:** `FrequencyResponse`
+
+
+
 ### `frequency_shift(iq: 'Any', sample_rate: 'float', shift_hz: 'float') -> 'np.ndarray'`
 
 Shift a complex signal up (positive) or down (negative) in frequency.
@@ -1808,7 +2287,7 @@ Inverse of to_db: dB back to a linear value.
 
 
 
-### `fsk_demod(iq: 'Any', sample_rate: 'float', threshold_hz: 'float | str | None' = 0.0, smooth_samples: 'int' = 0) -> 'np.ndarray'`
+### `fsk_demod(iq: 'Any', sample_rate: 'float', threshold_hz: 'float | str | None' = 0.0, smooth_samples: 'int' = 0, channel_bw_hz: 'float | None' = None) -> 'np.ndarray'`
 
 Demodulate 2-level frequency-shift keying. OUR code.
 
@@ -1835,6 +2314,14 @@ smooth_samples: if > 1, moving-average the instantaneous frequency over
     ~samples_per_symbol/2 is a good value). The raw per-sample frequency
     is noisy, and this is the difference between decoding and not at
     moderate SNR. Off by default -- the per-sample output stays exact.
+channel_bw_hz: if given, lowpass the IQ to +/- channel_bw_hz/2 before
+    the discriminator. The discriminator sees all the noise in the
+    sample rate otherwise, and smoothing its output cannot undo that.
+    Use the signal's Carson bandwidth, 2*(deviation + symbol_rate/2).
+    Measured against noncoherent-FSK theory at 8 samples/symbol with
+    smooth_samples=8 (tests/test_ber_theory.py): about 6 dB worse
+    without the filter (BER 6e-3 at 14 dB Eb/N0, theory 2e-6), on theory
+    with it (BER 1.8e-4 at 12 dB, theory 1.8e-4).
 
 Returns a uint8 per-sample bit stream (length len(iq)-1); feed to the
 timing helpers (sample_symbols for hardware captures with unknown delay,
@@ -1850,13 +2337,14 @@ GFSK/MSK well enough for typical ISM-band sensors and pagers.
 | `sample_rate` | `float` | *required* |
 | `threshold_hz` | `float | str | None` | `0.0` |
 | `smooth_samples` | `int` | `0` |
+| `channel_bw_hz` | `float | None` | `None` |
 
 
 **Returns:** `np.ndarray`
 
 
 
-### `fsk_demod_nlevel(iq: 'Any', sample_rate: 'float', n_levels: 'int' = 4, thresholds: 'Any | None' = None, smooth_samples: 'int' = 0) -> 'np.ndarray'`
+### `fsk_demod_nlevel(iq: 'Any', sample_rate: 'float', n_levels: 'int' = 4, thresholds: 'Any | None' = None, smooth_samples: 'int' = 0, channel_bw_hz: 'float | None' = None) -> 'np.ndarray'`
 
 Demodulate N-level FSK (4-FSK, etc.) and CPFSK. OUR code.
 
@@ -1867,18 +2355,21 @@ phase is a transmit-side property; the receiver still reads instantaneous
 frequency.
 
 thresholds: explicit frequency band centers (Hz); when given they define
-    the level count and n_levels is ignored. If None, n_levels centers are
-    spread uniformly across the observed frequency range -- fine for a
-    clean capture; pass measured centers for real signals.
+    the level count and n_levels is ignored. If None, the centers are
+    the means of n_levels clusters of the instantaneous frequency (1-D
+    k-means), so noise excursions do not stretch them as an evenly
+    spread range would.
 smooth_samples: if > 1, moving-average the instantaneous frequency over
     this many samples before slicing -- the same cheap matched-filter
     stand-in fsk_demod offers for the 2-level case, and it matters MORE
     here: N-level slicing packs the decision bands closer together, so the
     per-sample discriminator noise that a 2-level sign test shrugs off
     will scatter symbols across adjacent bands. ~samples_per_symbol/2 is a
-    good value. When None thresholds are used, the percentile band centers
-    are computed from the SMOOTHED frequency too, so the bands match what
+    good value. When None thresholds are used, the band centers are
+    computed from the SMOOTHED frequency too, so the bands match what
     is being sliced. Off by default -- the per-sample output stays exact.
+channel_bw_hz: lowpass the IQ to +/- channel_bw_hz/2 first, as in
+    fsk_demod (Carson: 2*(max deviation + symbol_rate/2)).
 
 Returns per-sample symbol indices 0..n_levels-1.
 
@@ -1892,6 +2383,7 @@ Returns per-sample symbol indices 0..n_levels-1.
 | `n_levels` | `int` | `4` |
 | `thresholds` | `Any | None` | `None` |
 | `smooth_samples` | `int` | `0` |
+| `channel_bw_hz` | `float | None` | `None` |
 
 
 **Returns:** `np.ndarray`
@@ -1933,6 +2425,157 @@ constant-envelope); the pad regions are silence.
 | `samples_per_symbol` | `int` | *required* |
 | `deviation_hz` | `float` | *required* |
 | `pad_symbols` | `int` | `0` |
+
+
+**Returns:** `np.ndarray`
+
+
+
+### `fsk_modulate_nlevel(symbols: 'Any', sample_rate: 'float', samples_per_symbol: 'int', deviations_hz: 'Any', pad_symbols: 'int' = 0) -> 'np.ndarray'`
+
+M-FSK (continuous phase): symbol index k -> frequency deviations_hz[k].
+Inverse of fsk_demod_nlevel with thresholds=deviations_hz. 4-FSK as in
+DMR/P25 is deviations_hz=(-3d, -d, d, 3d).
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `symbols` | `Any` | *required* |
+| `sample_rate` | `float` | *required* |
+| `samples_per_symbol` | `int` | *required* |
+| `deviations_hz` | `Any` | *required* |
+| `pad_symbols` | `int` | `0` |
+
+
+**Returns:** `np.ndarray`
+
+
+
+### `gaussian_taps(sps: 'int', bt: 'float' = 0.5, span_symbols: 'int' = 4) -> 'np.ndarray'`
+
+Gaussian pulse-shaping filter for GFSK/GMSK, unit DC gain.
+
+bt: the 3 dB bandwidth times the symbol period (GSM 0.3, Bluetooth 0.5).
+The taps sum to 1, so a long run of equal bits reaches the full
+deviation. Odd length, centred.
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `sps` | `int` | *required* |
+| `bt` | `float` | `0.5` |
+| `span_symbols` | `int` | `4` |
+
+
+**Returns:** `np.ndarray`
+
+
+
+### `gfsk_modulate(bits: 'Any', sample_rate: 'float', samples_per_symbol: 'int', deviation_hz: 'float', bt: 'float' = 0.5, span_symbols: 'int' = 4, pad_symbols: 'int' = 0) -> 'np.ndarray'`
+
+Gaussian FSK: the +/-1 bit stream is smoothed by a Gaussian pulse
+before frequency modulation, which narrows the spectrum (Bluetooth:
+BT 0.5, h 0.32; many ISM sensors and pagers similar). Bit 1 -> +dev.
+bt: bandwidth-time product of the Gaussian (smaller = narrower spectrum,
+more ISI). fsk_demod demodulates it (use channel_bw_hz and
+smooth_samples, as for FSK).
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `bits` | `Any` | *required* |
+| `sample_rate` | `float` | *required* |
+| `samples_per_symbol` | `int` | *required* |
+| `deviation_hz` | `float` | *required* |
+| `bt` | `float` | `0.5` |
+| `span_symbols` | `int` | `4` |
+| `pad_symbols` | `int` | `0` |
+
+
+**Returns:** `np.ndarray`
+
+
+
+### `hamming74_decode(bits: 'Any') -> 'FECResult'`
+
+Decode Hamming(7,4) blocks, correcting one error per block. Two or
+more errors in a block are miscorrected (as with any Hamming code).
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `bits` | `Any` | *required* |
+
+
+**Returns:** `FECResult`
+
+
+
+### `hamming74_encode(bits: 'Any') -> 'np.ndarray'`
+
+Hamming(7,4): each 4 data bits -> 7 bits (data then 3 parity),
+correcting any single bit error per block. len(bits) must be a multiple
+of 4.
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `bits` | `Any` | *required* |
+
+
+**Returns:** `np.ndarray`
+
+
+
+### `iir_apply(iq: 'Any', sos: 'Any') -> 'np.ndarray'`
+
+Apply an IIR (second-order sections) causally. Starts from rest.
+
+The recursion is scipy's ``sosfilt``: a per-sample feedback loop is the
+one filtering operation that numpy cannot vectorize, and a Python loop
+would be ~1000x slower. ``StreamingIIR`` carries the same filter's state
+across blocks. Complex IQ is filtered as a whole (real coefficients).
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `iq` | `Any` | *required* |
+| `sos` | `Any` | *required* |
+
+
+**Returns:** `np.ndarray`
+
+
+
+### `iir_apply_zero_phase(iq: 'Any', sos: 'Any') -> 'np.ndarray'`
+
+Apply an IIR forward and backward: zero phase, squared magnitude.
+
+The phase distortion of the forward pass is undone by the backward
+pass, so nothing is delayed or smeared in time, and the magnitude
+response is applied twice (a -3 dB cutoff becomes -6 dB, stopband
+attenuation doubles in dB). Needs the whole record: for analysis, not
+for streaming.
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `iq` | `Any` | *required* |
+| `sos` | `Any` | *required* |
 
 
 **Returns:** `np.ndarray`
@@ -2008,6 +2651,106 @@ later by half_len input samples (see resample_poly).
 
 
 
+### `lfsr_sequence(length: 'int', taps: 'Any' = (7, 4), seed: 'Any' = None) -> 'np.ndarray'`
+
+Maximal-length (PN) bit sequence from a Fibonacci LFSR.
+
+taps: the polynomial's exponents, e.g. (7, 4) for x^7 + x^4 + 1 (the
+802.11 scrambler, period 127). seed: the m register bits, most recent
+first (default all ones). Each output bit is the XOR of the register
+bits at the tap delays, and is shifted in.
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `length` | `int` | *required* |
+| `taps` | `Any` | `(7, 4)` |
+| `seed` | `Any` | `None` |
+
+
+**Returns:** `np.ndarray`
+
+
+
+### `lms_equalize(symbols: 'Any', training: 'Any | None' = None, num_taps: 'int' = 11, mu: 'float' = 0.05, constellation: 'Any' = 'qpsk') -> 'EqualizerResult'`
+
+Normalized-LMS decision-feedback-free linear equalizer. OUR code.
+
+training: known transmitted symbols for the START of the stream (in the
+    constellation's unit-power scale). The equalizer adapts toward them,
+    then toward its own nearest-point decisions. Without training it is
+    decision-directed from the first symbol, which works only when the
+    eye is already open.
+num_taps: odd is natural (the centre tap is the reference); span at
+    least the channel's delay spread in symbols, with room to spare.
+mu:       normalized step, 0 < mu < 2; 0.01-0.1 trades tracking speed
+    for residual noise.
+constellation: "bpsk", "qpsk", "8psk", "16qam" (Gray conventions as in
+    the demods), or an array of points.
+The input is scaled to unit rms first; the output is in the
+constellation's unit-power scale, ready for the demod (qam16_demod with
+normalize=True rescales by rms anyway).
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `symbols` | `Any` | *required* |
+| `training` | `Any | None` | `None` |
+| `num_taps` | `int` | `11` |
+| `mu` | `float` | `0.05` |
+| `constellation` | `Any` | `'qpsk'` |
+
+
+**Returns:** `EqualizerResult`
+
+
+
+### `manchester_decode(bits: 'Any', convention: 'str' = 'ieee', offset: 'int | None' = None) -> 'ManchesterResult'`
+
+Decode Manchester chips (``bits`` holds the chips, 2 per data bit).
+
+offset: which chip starts a bit pair. None tries both and keeps the one
+with fewer invalid pairs: a chip stream sampled from the air usually
+does not start on a bit boundary, and only the right pairing has a
+transition in every pair.
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `bits` | `Any` | *required* |
+| `convention` | `str` | `'ieee'` |
+| `offset` | `int | None` | `None` |
+
+
+**Returns:** `ManchesterResult`
+
+
+
+### `manchester_encode(bits: 'Any', convention: 'str' = 'ieee') -> 'np.ndarray'`
+
+Two chips per bit. convention "ieee" (802.3): 0 -> 1,0 and 1 -> 0,1
+(a rising mid-bit edge is a 1). "thomas" (G. E. Thomas): the opposite.
+Returns uint8 chips, twice as many as bits.
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `bits` | `Any` | *required* |
+| `convention` | `str` | `'ieee'` |
+
+
+**Returns:** `np.ndarray`
+
+
+
 ### `matched_filter(signal: 'Any', template: 'Any') -> 'np.ndarray'`
 
 Correlate a known template against a signal. OUR code.
@@ -2034,6 +2777,50 @@ np.correlate computes.)
 
 
 
+### `msk_modulate(bits: 'Any', sample_rate: 'float', samples_per_symbol: 'int', pad_symbols: 'int' = 0) -> 'np.ndarray'`
+
+Minimum-shift keying: continuous-phase FSK with modulation index 0.5
+(deviation = symbol_rate / 4), the narrowest orthogonal FSK, and
+constant envelope. Equivalent to fsk_modulate with deviation_hz =
+sample_rate / (4 * samples_per_symbol); GMSK is gfsk_modulate with that
+deviation and bt=0.3 (GSM).
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `bits` | `Any` | *required* |
+| `sample_rate` | `float` | *required* |
+| `samples_per_symbol` | `int` | *required* |
+| `pad_symbols` | `int` | `0` |
+
+
+**Returns:** `np.ndarray`
+
+
+
+### `nask_modulate(symbols: 'Any', samples_per_symbol: 'int', levels: 'Any' = (0.0, 0.3333333333333333, 0.6666666666666666, 1.0), pad_symbols: 'int' = 0) -> 'np.ndarray'`
+
+M-ASK: symbol index k (0..M-1) -> amplitude levels[k]. Inverse of
+nask_slice (pass the same levels). The default is 4 evenly spaced
+levels from off to full scale.
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `symbols` | `Any` | *required* |
+| `samples_per_symbol` | `int` | *required* |
+| `levels` | `Any` | `(0.0, 0.3333333333333333, 0.6666666666666666, 1.0)` |
+| `pad_symbols` | `int` | `0` |
+
+
+**Returns:** `np.ndarray`
+
+
+
 ### `nask_slice(envelope: 'Any', n_levels: 'int' = 4, levels: 'Any | None' = None) -> 'np.ndarray'`
 
 Slice an amplitude envelope into N levels (M-ASK). OUR code.
@@ -2042,10 +2829,10 @@ Generalizes 2-level OOK to N amplitude levels (4-ASK, 8-ASK). Returns a
 per-sample symbol index in 0..n_levels-1.
 
 levels: explicit amplitude centers; when given, they define the level
-count and n_levels is ignored. If None, n_levels centers are
-spread uniformly from the envelope's min to its max -- a reasonable default
-for a clean capture, but YOU can pass measured levels for real signals where
-the spacing isn't uniform.
+count and n_levels is ignored. If None, the centers are the means of
+n_levels clusters of the envelope (1-D k-means), so they follow the
+real levels, uniform or not, and noise peaks do not stretch them.
+Earlier versions spread them evenly from min to max.
 
 
 **Parameters:**
@@ -2086,6 +2873,40 @@ returned unchanged (nothing sensible to scale to).
 | `iq` | `Any` | *required* |
 | `mode` | `str` | `'peak'` |
 | `target` | `float` | `1.0` |
+
+
+**Returns:** `np.ndarray`
+
+
+
+### `notch(iq: 'Any', sample_rate: 'float', freq_hz: 'float', bandwidth_hz: 'float') -> 'np.ndarray'`
+
+Remove a narrow interferer (a spur, a carrier, a hum line). OUR code.
+
+Complex IQ: removes ONLY freq_hz (negative frequencies are distinct in
+IQ), by shifting it to 0 Hz, applying a DC blocker
+``y[n] = g*(x[n] - x[n-1]) + r*y[n-1]`` and shifting back. A real-tap
+notch would also cut the mirror frequency -freq_hz, which in IQ is a
+different, possibly wanted, signal.
+Real input: a standard second-order notch (both +/- freq_hz, as a real
+signal's spectrum is symmetric).
+
+bandwidth_hz: the -3 dB width of the notch. Narrower = less of the
+neighbouring signal lost, but a longer settling time (~sample_rate /
+(pi * bandwidth_hz) samples) and a slower response to a drifting spur.
+
+Causal (starts from rest), so the first few time constants still hold
+the interferer.
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `iq` | `Any` | *required* |
+| `sample_rate` | `float` | *required* |
+| `freq_hz` | `float` | *required* |
+| `bandwidth_hz` | `float` | *required* |
 
 
 **Returns:** `np.ndarray`
@@ -2183,9 +3004,14 @@ Returns complex64 baseband (real-valued amplitude, zero phase).
 
 Threshold an OOK envelope into a 0/1 stream. OUR code.
 
-threshold: level above which a sample is '1'. If None, uses the midpoint
-between the envelope's min and max (a simple, robust default for a clean
-capture). Returns a uint8 array of 0/1.
+threshold: level above which a sample is '1'. If None, the midpoint
+between the means of the 'off' and 'on' clusters (2-level k-means on
+the envelope). Earlier versions used the midpoint of the envelope's min
+and max, which noise peaks drag upward: 4-6 dB worse than theory.
+The automatic threshold assumes both levels occur in the input; on a
+record that is all 'off' (noise only) it splits the noise in two, so
+gate with find_bursts first, or pass threshold. Returns a uint8 array
+of 0/1.
 
 
 **Parameters:**
@@ -2197,6 +3023,38 @@ capture). Returns a uint8 array of 0/1.
 
 
 **Returns:** `np.ndarray`
+
+
+
+### `pll(iq: 'Any', sample_rate: 'float', loop_bw: 'float' = 0.01, damping: 'float' = 0.707, initial_hz: 'float' = 0.0) -> 'PLLResult'`
+
+Second-order phase-locked loop on a tone or residual carrier. OUR code.
+
+Locks an NCO to the strongest tone near ``initial_hz`` and follows it:
+an AM carrier, the FM stereo pilot (after filtering to it), a CW beacon,
+a reference tone for clock measurement. The phase detector is the exact
+angle of ``x * exp(-j*phase)``, so it works for any amplitude. For
+modulated signals use carrier_recovery (its detectors ignore the data);
+this loop expects an unmodulated carrier.
+
+loop_bw, damping: as carrier_recovery (normalized to the sample rate).
+Pull-in is about +/- 2*loop_bw*sample_rate around initial_hz; for a tone
+further away start from estimate_cfo. Per-sample Python loop: ~1 s per
+million samples.
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `iq` | `Any` | *required* |
+| `sample_rate` | `float` | *required* |
+| `loop_bw` | `float` | `0.01` |
+| `damping` | `float` | `0.707` |
+| `initial_hz` | `float` | `0.0` |
+
+
+**Returns:** `PLLResult`
 
 
 
@@ -2242,7 +3100,7 @@ so the responsibility is yours.
 
 
 
-### `psd(iq: 'Any', sample_rate: 'float', nfft: 'int' = 1024, window: 'str | np.ndarray | None' = 'hann', center_freq: 'float' = 0.0, scaling: 'str' = 'density') -> 'tuple[np.ndarray, np.ndarray]'`
+### `psd(iq: 'Any', sample_rate: 'float', nfft: 'int' = 1024, window: 'str | np.ndarray | None' = 'hann', center_freq: 'float' = 0.0, scaling: 'str' = 'density', average: 'str' = 'mean') -> 'tuple[np.ndarray, np.ndarray]'`
 
 Power spectral density of a complex signal via Welch averaging. OUR code.
 
@@ -2261,6 +3119,15 @@ scaling:   "density" (default) -> dB relative to 1 (unit^2)/Hz: the
            sample_rate. This is what a spectrum display wants. A tone
            between bins reads lower by the window's scalloping loss (up to
            1.4 dB for Hann).
+average:   how the frames combine. "mean" (default): Welch, the
+           estimate of the power spectrum. "max": peak hold, the
+           highest level each bin reached in any frame (catches bursts
+           and hoppers that a mean dilutes). "min": the quietest frame
+           per bin (the noise floor under intermittent signals).
+           "median": robust to a few loud frames. Only "mean" is an
+           unbiased power estimate; max and min of noise sit above and
+           below the true density by an amount that grows with the
+           number of frames.
 freqs_hz:  frequency axis centered on center_freq, fftshifted (low->high).
 psd_db:    10*log10 of the averaged, scaled power spectrum.
 
@@ -2281,6 +3148,7 @@ occupied_bandwidth, snr_db -- confidently wrong on short inputs.)
 | `window` | `str | np.ndarray | None` | `'hann'` |
 | `center_freq` | `float` | `0.0` |
 | `scaling` | `str` | `'density'` |
+| `average` | `str` | `'mean'` |
 
 
 **Returns:** `tuple[np.ndarray, np.ndarray]`
@@ -2311,6 +3179,29 @@ here than for QPSK.
 
 
 **Returns:** `DemodResult`
+
+
+
+### `psk8_modulate(bits: 'Any', samples_per_symbol: 'int' = 1, pulse_shaping: 'bool' = False, beta: 'float' = 0.35, span_symbols: 'int' = 8, pad_symbols: 'int' = 0) -> 'np.ndarray'`
+
+8-PSK: 3 Gray-coded bits per symbol, sector k at phase k*45 degrees.
+Inverse of psk8_demod. len(bits) must be a multiple of 3.
+Returns complex64, unit magnitude symbols.
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `bits` | `Any` | *required* |
+| `samples_per_symbol` | `int` | `1` |
+| `pulse_shaping` | `bool` | `False` |
+| `beta` | `float` | `0.35` |
+| `span_symbols` | `int` | `8` |
+| `pad_symbols` | `int` | `0` |
+
+
+**Returns:** `np.ndarray`
 
 
 
@@ -2368,6 +3259,29 @@ normalize=False if you've already scaled the signal yourself.
 
 
 **Returns:** `DemodResult`
+
+
+
+### `qam16_modulate(bits: 'Any', samples_per_symbol: 'int' = 1, pulse_shaping: 'bool' = False, beta: 'float' = 0.35, span_symbols: 'int' = 8, pad_symbols: 'int' = 0) -> 'np.ndarray'`
+
+16-QAM: 4 bits per symbol, 2 Gray-coded bits per axis (I first) on
+levels {-3, -1, +1, +3}, scaled to unit average power (/sqrt(10)).
+Inverse of qam16_demod. len(bits) must be a multiple of 4.
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `bits` | `Any` | *required* |
+| `samples_per_symbol` | `int` | `1` |
+| `pulse_shaping` | `bool` | `False` |
+| `beta` | `float` | `0.35` |
+| `span_symbols` | `int` | `8` |
+| `pad_symbols` | `int` | `0` |
+
+
+**Returns:** `np.ndarray`
 
 
 
@@ -2460,6 +3374,37 @@ is never near your signal in the first place. See docs/DC_SPIKE.md.
 | Parameter | Type | Default |
 |---|---|---|
 | `iq` | `Any` | *required* |
+
+
+**Returns:** `np.ndarray`
+
+
+
+### `resample_fractional(iq: 'Any', ratio: 'float', antialias: 'bool' = True) -> 'np.ndarray'`
+
+Resample by any real ratio (out rate = ratio * in rate). OUR code.
+
+A cubic Lagrange (Farrow) interpolator evaluates the signal at
+t_k = k / ratio input samples, so the ratio need not be rational with
+small terms: 2.4 Msps -> 2.048 Msps is ratio 0.85333..., which
+resample_poly would only manage as 128/150 with a 6,000-tap filter.
+
+antialias: for ratio < 1, lowpass to 0.45 * ratio of the input rate
+    first (a cubic interpolator alone rejects little, so a decimating
+    call would alias). Turn off if the signal is already band-limited.
+The cubic interpolator itself is accurate to ~-50 dB for content below
+~1/8 of the sample rate and droops toward Nyquist: oversample the
+input (resample_poly up by 2-4 first) when content reaches Nyquist.
+Output sample 0 is input time 0.
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `iq` | `Any` | *required* |
+| `ratio` | `float` | *required* |
+| `antialias` | `bool` | `True` |
 
 
 **Returns:** `np.ndarray`
@@ -2590,6 +3535,27 @@ Returns a uint8 array with one entry per symbol period.
 
 
 
+### `scramble(bits: 'Any', taps: 'Any' = (7, 4), seed: 'Any' = None) -> 'np.ndarray'`
+
+Multiplicative (self-synchronizing) scrambler:
+y[n] = x[n] XOR y[n - d1] XOR y[n - d2] ... The receiver's
+``descramble`` needs no alignment: after m correct bits it is in step.
+A channel bit error is multiplied (one error becomes 1 + len(taps)).
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `bits` | `Any` | *required* |
+| `taps` | `Any` | `(7, 4)` |
+| `seed` | `Any` | `None` |
+
+
+**Returns:** `np.ndarray`
+
+
+
 ### `slice_to_symbols(bits: 'Any', samples_per_symbol: 'float') -> 'np.ndarray'`
 
 Collapse an over-sampled 0/1 stream into one bit per symbol. OUR code.
@@ -2663,6 +3629,38 @@ Returns (freqs_hz, times_s, sxx_db) where sxx_db has shape
 
 
 **Returns:** `tuple[np.ndarray, np.ndarray, np.ndarray]`
+
+
+
+### `squelch(iq: 'Any', threshold_dbfs: 'float', time_constant: 'int' = 256, hysteresis_db: 'float' = 3.0, hang: 'int' = 0) -> 'SquelchResult'`
+
+Gate a signal on its smoothed power. OUR code.
+
+threshold_dbfs: open when the smoothed power rises above this (dBFS:
+                a full-scale complex sinusoid, |x| = 1, is 0 dBFS).
+time_constant:  samples of the one-pole power smoother. Longer = steadier
+                decision on noisy power, slower to open (a squelch on
+                FM audio usually wants ~10-50 ms).
+hysteresis_db:  close only when the power falls this far BELOW the
+                threshold, so a signal hovering at the threshold does
+                not chatter open and shut.
+hang:           samples to stay open after the power drops (bridges
+                gaps between syllables or packets).
+Whole-record and causal: the decision at sample n uses samples <= n.
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `iq` | `Any` | *required* |
+| `threshold_dbfs` | `float` | *required* |
+| `time_constant` | `int` | `256` |
+| `hysteresis_db` | `float` | `3.0` |
+| `hang` | `int` | `0` |
+
+
+**Returns:** `SquelchResult`
 
 
 
@@ -2774,6 +3772,13 @@ Larger errors are acquired on SOME patterns (Gardner takes 1% at 0.01
 about one burst in five); for a dependable lock either widen the loop or
 hand it a better sps from estimate_symbol_rate. In 5 dB noise all three
 lock on most bursts and cycle-slip on roughly one in ten.
+
+Cost in AWGN, Gardner at 4 sps on RRC QPSK/BPSK (tests/test_ber_theory.py
+pins the chain within 1 dB of theory): the loop's timing jitter costs
+~0.2 dB of Eb/N0 against ideal sampling at loop_bw 0.01, ~0.05 dB at
+0.002. Over 200k symbols, BPSK at 3 dB Eb/N0 slipped a symbol 4 times at
+loop_bw 0.01 and never at 0.005; at 5 dB, and for QPSK at 3 dB, none.
+So: a wide loop to acquire, a narrow one for long low-SNR streams.
 early_late is the classic early-late gate; on random data its +/-T/4 taps
 see uncancelled ISI from neighbouring symbols (high "self-noise"), so it
 tracks the least and should be read as the teaching baseline. Gardner is
@@ -2806,6 +3811,10 @@ Convert linear values to dB.
 power=True  : x is a power quantity      -> 10*log10(x)
 power=False : x is an amplitude/voltage  -> 20*log10(x)
 epsilon floors the input so zeros don't produce -inf.
+Negative and complex values are taken by magnitude (|x|): pass an FFT
+bin or a complex sample straight in. (Until 2026-12-24 a complex input
+was cast to float first, which silently dropped its imaginary part:
+to_db(0.5j) read -200 dB.)
 
 
 **Parameters:**
@@ -2853,6 +3862,50 @@ filter to spread it into a pulse. Returns a complex64 array sps times longer.
 |---|---|---|
 | `symbols` | `Any` | *required* |
 | `sps` | `int` | *required* |
+
+
+**Returns:** `np.ndarray`
+
+
+
+### `viterbi_decode(symbols: 'Any', polys: 'Any' = (121, 91), constraint_length: 'int' = 7, terminated: 'bool' = True) -> 'FECResult'`
+
+Maximum-likelihood decoding of ``conv_encode``'s output.
+
+symbols: hard bits (uint8/bool 0/1) or soft values (float: > 0 means a 1
+is more likely, larger = surer -- e.g. bpsk_demod's soft output, or
+received BPSK amplitudes). Soft decisions are worth ~2 dB over hard.
+terminated: the encoder appended K-1 zero bits (they are removed).
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `symbols` | `Any` | *required* |
+| `polys` | `Any` | `(121, 91)` |
+| `constraint_length` | `int` | `7` |
+| `terminated` | `bool` | `True` |
+
+
+**Returns:** `FECResult`
+
+
+
+### `whiten(bits: 'Any', taps: 'Any' = (7, 4), seed: 'Any' = None) -> 'np.ndarray'`
+
+Additive scrambling: bits XOR lfsr_sequence. Applying it twice with
+the same taps and seed restores the bits. Both ends must start the LFSR
+at the same point (a frame boundary).
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `bits` | `Any` | *required* |
+| `taps` | `Any` | `(7, 4)` |
+| `seed` | `Any` | `None` |
 
 
 **Returns:** `np.ndarray`
@@ -2912,6 +3965,24 @@ Forget the carried state (start the next block fresh).
 - `attack`: `float`
 - `decay`: `float`
 - `max_gain`: `float | None`
+
+
+
+### class `BERResult`
+
+ber: errors / bits. errors, bits: the counts. shift: received-stream
+offset that gave the best alignment (rx[shift + i] compared with tx[i]).
+inverted: True when the best match was the complement (a 180-degree
+phase ambiguity); errors then counts against the complement.
+
+
+**Attributes:**
+
+- `ber`: `ForwardRef('float')`
+- `errors`: `ForwardRef('int')`
+- `bits`: `ForwardRef('int')`
+- `shift`: `ForwardRef('int')`
+- `inverted`: `ForwardRef('bool')`
 
 
 
@@ -3037,6 +4108,57 @@ the estimators are tested against.
 - `pa_coeffs`: `tuple[complex, ...]`
 - `phase_noise_hz`: `float`
 - `cfo_ppm`: `float`
+
+
+
+### class `EqualizerResult`
+
+output: equalized symbols (complex64), one per input symbol, aligned
+with the input (the centre tap is the reference). taps: the final
+weights. error: |error| per symbol (float64): it falls as the equalizer
+converges; its tail is the residual (noise + unremoved ISI).
+
+
+**Attributes:**
+
+- `output`: `ForwardRef('np.ndarray')`
+- `taps`: `ForwardRef('np.ndarray')`
+- `error`: `ForwardRef('np.ndarray')`
+
+
+
+### class `FECResult`
+
+bits: decoded data bits. corrected: number of bit errors the decoder
+corrected (Hamming) or the number of received code bits that disagree
+with the re-encoded decision (Viterbi): a channel-error estimate.
+
+
+**Attributes:**
+
+- `bits`: `ForwardRef('np.ndarray')`
+- `corrected`: `ForwardRef('int')`
+
+
+
+### class `FrequencyResponse`
+
+A filter's response on a frequency grid.
+
+freqs_hz:            the grid (0..sample_rate/2 for real taps; the full
+                     -fs/2..fs/2 for complex taps).
+magnitude_db:        20*log10|H|.
+phase_rad:           unwrapped phase.
+group_delay_samples: -d(phase)/d(omega), in samples (a linear-phase FIR
+                     reads (len(taps)-1)/2 everywhere).
+
+
+**Attributes:**
+
+- `freqs_hz`: `ForwardRef('np.ndarray')`
+- `magnitude_db`: `ForwardRef('np.ndarray')`
+- `phase_rad`: `ForwardRef('np.ndarray')`
+- `group_delay_samples`: `ForwardRef('np.ndarray')`
 
 
 
@@ -3196,6 +4318,54 @@ lock). Useful for plotting convergence outside the library.
 - `estimate`: `np.ndarray`
 - `lock`: `np.ndarray`
 - `locked`: `bool`
+
+
+
+### class `ManchesterResult`
+
+bits: the decoded bits. invalid: per-bit mask, True where the chip
+pair had no transition (00 or 11): a chip error or lost alignment; the
+bit there is a guess. offset: the chip offset (0 or 1) decoded from.
+
+
+**Attributes:**
+
+- `bits`: `ForwardRef('np.ndarray')`
+- `invalid`: `ForwardRef('np.ndarray')`
+- `offset`: `ForwardRef('int')`
+
+
+
+### class `PLLResult`
+
+output: the input de-rotated by the loop's phase (a locked tone sits
+at 0 Hz, phase 0; complex64). phase_rad: the NCO phase per sample.
+freq_hz: the NCO frequency per sample (the tracked tone's frequency
+once locked). error: the phase detector output (radians).
+
+
+**Attributes:**
+
+- `output`: `ForwardRef('np.ndarray')`
+- `phase_rad`: `ForwardRef('np.ndarray')`
+- `freq_hz`: `ForwardRef('np.ndarray')`
+- `error`: `ForwardRef('np.ndarray')`
+
+
+
+### class `SquelchResult`
+
+output: the input with closed stretches set to zero (same dtype policy
+as the input: complex64 for IQ, float64 for real). open: boolean mask,
+True where the squelch was open. power_dbfs: the smoothed power the
+decision was made on (float64, per sample).
+
+
+**Attributes:**
+
+- `output`: `ForwardRef('np.ndarray')`
+- `open`: `ForwardRef('np.ndarray')`
+- `power_dbfs`: `ForwardRef('np.ndarray')`
 
 
 
@@ -3592,6 +4762,56 @@ np.ndarray
 
 
 
+### `ber_theory(modulation: 'str', ebn0_db: 'Any') -> 'np.ndarray'`
+
+Theoretical AWGN bit error rate at ``ebn0_db`` (scalar or array).
+
+modulation: "bpsk", "qpsk" (Gray), "8psk" (Gray, nearest-neighbour
+approximation, tight above ~4 dB), "16qam" (Gray, same approximation),
+"dbpsk", "dqpsk" (Gray, exact), "fsk_coherent", "fsk_noncoherent"
+(orthogonal binary FSK), "ook_noncoherent" (envelope detection at the
+optimum threshold; Eb is the AVERAGE energy per bit).
+Returns float64 with the shape of ebn0_db.
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `modulation` | `str` | *required* |
+| `ebn0_db` | `Any` | *required* |
+
+
+**Returns:** `np.ndarray`
+
+
+
+### `bit_error_rate(bits: 'Any', received: 'Any', max_shift: 'int' = 0, allow_inversion: 'bool' = False) -> 'BERResult'`
+
+Count bit errors between transmitted ``bits`` and ``received``.
+
+max_shift:       also try offsets of the received stream from -max_shift
+                 to +max_shift and report the best (a demod that drops or
+                 adds a few start-up symbols). 0 compares as given.
+allow_inversion: also try the complemented received bits (BPSK/Costas
+                 phase ambiguity).
+Only the overlap is counted; with a shift that is fewer than len(bits).
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `bits` | `Any` | *required* |
+| `received` | `Any` | *required* |
+| `max_shift` | `int` | `0` |
+| `allow_inversion` | `bool` | `False` |
+
+
+**Returns:** `BERResult`
+
+
+
 ### `bpsk_demod(iq: 'Any', normalize_phase: 'bool' = True) -> 'DemodResult'`
 
 Demodulate binary phase-shift keying (coherent-ish). OUR code.
@@ -3602,6 +4822,12 @@ a SIMPLE demod: it assumes the signal is already carrier-aligned (no Costas
 loop / carrier recovery). For captures with a residual carrier offset,
 correct it first (see estimate_cfo / frequency_shift) -- the library does
 not auto-recover the carrier.
+
+normalize_phase: remove a CONSTANT phase offset first, by rotating by
+-angle(mean(iq**2))/2. Squaring removes the data, so this works on any
+bit pattern, but it cannot tell theta from theta + pi: an offset beyond
++/-90 degrees comes out inverted (all bits flipped). Resolve that with a
+known preamble or use DBPSK. It does nothing for a frequency offset.
 
 Returns DemodResult(bits, soft): bits uint8 (0/1), soft the real-part
 decision statistic (useful for confidence / plotting a constellation).
@@ -3936,6 +5162,60 @@ Delay (compensate_delay):
 
 
 
+### `cic_decimate(iq: 'Any', factor: 'int', stages: 'int' = 3, delay: 'int' = 1) -> 'np.ndarray'`
+
+Cascaded integrator-comb decimator, unity DC gain. OUR code.
+
+The multiplier-free decimator that FPGAs and SDR firmware use for large
+rate changes: ``stages`` moving sums of length factor*delay, then keep
+every ``factor``-th sample. Its response is |sinc|^stages: nulls at
+every multiple of the output rate (where aliases would land), but a
+passband droop (-0.7 dB at 1/8 of the output rate, -2.7 dB at 1/4 for 3
+stages). Use it for the big first step and a short FIR (decimate, or
+frequency_response to design a droop compensator) for the last 2-4x.
+Computed as running sums in float64 (no integer wrap to manage).
+Causal: delay of stages*(factor*delay - 1)/2 input samples.
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `iq` | `Any` | *required* |
+| `factor` | `int` | *required* |
+| `stages` | `int` | `3` |
+| `delay` | `int` | `1` |
+
+
+**Returns:** `np.ndarray`
+
+
+
+### `cma_equalize(symbols: 'Any', num_taps: 'int' = 11, mu: 'float' = 0.001, modulus: 'float | None' = None) -> 'EqualizerResult'`
+
+Constant-modulus (Godard p=2) blind equalizer. OUR code.
+
+Adapts so that |output|^2 approaches ``modulus`` (default 1, right for
+any PSK; for 16-QAM use E|s|^4 / E|s|^2 = 1.32 in unit-power scale).
+Phase-blind: the output can be rotated by any constant, so follow with
+carrier_recovery (or resolve against a known preamble). The input is
+scaled to unit rms first. mu around 1e-3..1e-2; too large diverges.
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `symbols` | `Any` | *required* |
+| `num_taps` | `int` | `11` |
+| `mu` | `float` | `0.001` |
+| `modulus` | `float | None` | `None` |
+
+
+**Returns:** `EqualizerResult`
+
+
+
 ### `compute_cal_offset(iq: 'Any', known_dbm: 'float', frequency_hz: 'float | None' = None, conditions: 'dict[str, Any] | None' = None, notes: 'str' = '', drift_warn_hz: 'float' = 5000000.0) -> 'Calibration'`
 
 Derive a calibration from a measurement of a KNOWN-power reference.
@@ -3976,6 +5256,29 @@ against, and the "offset" would be infinite or meaningless.
 
 
 **Returns:** `Calibration`
+
+
+
+### `conv_encode(bits: 'Any', polys: 'Any' = (121, 91), constraint_length: 'int' = 7, terminate: 'bool' = True) -> 'np.ndarray'`
+
+Convolutional encoder. Rate 1/len(polys); outputs are interleaved
+(g0, g1, ... per input bit). Generators in the usual octal convention:
+the MSB taps the current input. The default is the K = 7 (171, 133)
+code. terminate=True appends K-1 zeros so the trellis ends in state 0
+(``viterbi_decode(..., terminated=True)``).
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `bits` | `Any` | *required* |
+| `polys` | `Any` | `(121, 91)` |
+| `constraint_length` | `int` | `7` |
+| `terminate` | `bool` | `True` |
+
+
+**Returns:** `np.ndarray`
 
 
 
@@ -4028,6 +5331,43 @@ too low), returns the input unchanged with ``cfo_hz = 0.0``.
 
 
 **Returns:** `tuple[np.ndarray, float]`
+
+
+
+### `correct_iq_imbalance(iq: 'Any', gain_db: 'float | None' = None, phase_deg: 'float | None' = None) -> 'np.ndarray'`
+
+Remove I/Q gain and phase imbalance. OUR code.
+
+Known imbalance (gain_db and phase_deg given, in add_iq_imbalance's
+convention): the exact inverse,
+``s = (conj(alpha)*r - beta*conj(r)) / (|alpha|^2 - |beta|^2)``.
+
+Blind (both None): ``y = r + w*conj(r)`` with w chosen so that
+``E[y^2] = 0``, the smaller root of
+``conj(c)*w^2 + 2*P*w + c = 0`` (``c = E[r^2]``, ``P = E[|r|^2]``).
+For a proper signal (``E[s^2] = 0``: QPSK, M-PSK for M > 2, QAM, FSK,
+noise, any mix of signals at different frequencies) that removes the
+image completely, whatever the carrier phase. The result is the true
+signal times a complex constant close to 1 (an amplitude and rotation
+that the rest of a receiver absorbs anyway).
+
+Blind correction is WRONG for an improper signal: BPSK, OOK, AM, a lone
+tone at 0 Hz -- their E[s^2] is not zero, and the correction would
+"remove" part of the signal. A wideband capture with several signals is
+proper even if one of them is BPSK. Remove DC first (remove_dc): a DC
+offset is improper too.
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `iq` | `Any` | *required* |
+| `gain_db` | `float | None` | `None` |
+| `phase_deg` | `float | None` | `None` |
+
+
+**Returns:** `np.ndarray`
 
 
 
@@ -4132,6 +5472,30 @@ differential product (sign gives the bit, magnitude gives confidence).
 
 
 
+### `dbpsk_modulate(bits: 'Any', samples_per_symbol: 'int' = 1, pulse_shaping: 'bool' = False, beta: 'float' = 0.35, span_symbols: 'int' = 8, pad_symbols: 'int' = 0) -> 'np.ndarray'`
+
+Differential BPSK: bit 1 flips the phase by pi, bit 0 keeps it.
+A reference symbol (phase 0) goes first, so N bits give N + 1 symbols;
+dbpsk_demod returns the N bits from them. Needs no carrier phase on
+receive.
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `bits` | `Any` | *required* |
+| `samples_per_symbol` | `int` | `1` |
+| `pulse_shaping` | `bool` | `False` |
+| `beta` | `float` | `0.35` |
+| `span_symbols` | `int` | `8` |
+| `pad_symbols` | `int` | `0` |
+
+
+**Returns:** `np.ndarray`
+
+
+
 ### `decide_symbols(rx_symbols: 'np.ndarray', constellation: 'np.ndarray') -> 'np.ndarray'`
 
 Nearest-constellation-point decision for each received symbol.
@@ -4216,9 +5580,53 @@ blocks.
 
 
 
+### `descramble(bits: 'Any', taps: 'Any' = (7, 4), seed: 'Any' = None) -> 'np.ndarray'`
+
+Inverse of ``scramble``: x[n] = y[n] XOR y[n - d1] XOR ... A wrong
+seed only corrupts the first m (= max tap) bits.
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `bits` | `Any` | *required* |
+| `taps` | `Any` | `(7, 4)` |
+| `seed` | `Any` | `None` |
+
+
+**Returns:** `np.ndarray`
+
+
+
 ### `design_bandpass(sample_rate: 'float', low_hz: 'float', high_hz: 'float', num_taps: 'int' = 101, window: 'Any' = 'hamming') -> 'np.ndarray'`
 
 Design a bandpass FIR passing low_hz..high_hz. Returns tap coefficients.
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `sample_rate` | `float` | *required* |
+| `low_hz` | `float` | *required* |
+| `high_hz` | `float` | *required* |
+| `num_taps` | `int` | `101` |
+| `window` | `Any` | `'hamming'` |
+
+
+**Returns:** `np.ndarray`
+
+
+
+### `design_bandstop(sample_rate: 'float', low_hz: 'float', high_hz: 'float', num_taps: 'int' = 101, window: 'Any' = 'hamming') -> 'np.ndarray'`
+
+Design a bandstop FIR rejecting low_hz..high_hz. Returns tap coefficients.
+
+Real taps, so on complex IQ it rejects the band at BOTH +f and -f. To
+remove a single interferer at one frequency of a complex signal, use
+``notch`` instead. The length is made odd if it is not (a bandstop must
+pass Nyquist, which an even-length linear-phase FIR cannot).
 
 
 **Parameters:**
@@ -4249,6 +5657,50 @@ Design a highpass FIR. Returns tap coefficients.
 | `cutoff_hz` | `float` | *required* |
 | `num_taps` | `int` | `101` |
 | `window` | `Any` | `'hamming'` |
+
+
+**Returns:** `np.ndarray`
+
+
+
+### `design_iir(sample_rate: 'float', cutoff_hz: 'Any', order: 'int' = 4, btype: 'str' = 'lowpass', ftype: 'str' = 'butter', ripple_db: 'float' = 1.0, stop_db: 'float' = 60.0) -> 'np.ndarray'`
+
+Design an IIR filter as second-order sections. Returns an (n, 6) SOS array.
+
+cutoff_hz: one edge (lowpass/highpass) or [low, high] (bandpass/bandstop).
+           What the edge means depends on the type (scipy's convention):
+           the -3 dB point for "butter" and "bessel"; the end of the
+           ripple band (-ripple_db) for "cheby1" and "ellip"; the START
+           of the stopband (-stop_db) for "cheby2", whose passband
+           therefore ends below cutoff_hz.
+order:     filter order (per edge for band filters, as in scipy).
+ftype:     "butter" (maximally flat), "cheby1" (passband ripple_db),
+           "cheby2" (stopband stop_db down), "ellip" (both: the sharpest
+           for an order), "bessel" (flattest group delay).
+
+Second-order sections, not (b, a) polynomials: a high-order filter in
+polynomial form loses its poles to rounding (an 8th-order Butterworth
+at 1 % of the sample rate is already unstable as (b, a)). Apply with
+``iir_apply`` / ``iir_apply_zero_phase``, inspect with
+``frequency_response``.
+
+An IIR does far more per tap than an FIR, at the price of a nonlinear
+phase (a delay that varies with frequency). Prefer an FIR when the
+signal's phase matters (digital symbols, stereo) and an IIR for cheap,
+sharp audio or envelope filtering.
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `sample_rate` | `float` | *required* |
+| `cutoff_hz` | `Any` | *required* |
+| `order` | `int` | `4` |
+| `btype` | `str` | `'lowpass'` |
+| `ftype` | `str` | `'butter'` |
+| `ripple_db` | `float` | `1.0` |
+| `stop_db` | `float` | `60.0` |
 
 
 **Returns:** `np.ndarray`
@@ -4300,6 +5752,42 @@ else (None, value). Without a threshold, always returns the argmax.
 
 
 
+### `differential_decode(bits: 'Any', initial: 'int' = 0) -> 'np.ndarray'`
+
+x[n] = y[n] XOR y[n-1], with y[-1] = initial. Inverse of
+differential_encode, and indifferent to the stream being inverted (only
+the first bit, which depends on ``initial``, changes).
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `bits` | `Any` | *required* |
+| `initial` | `int` | `0` |
+
+
+**Returns:** `np.ndarray`
+
+
+
+### `differential_encode(bits: 'Any', initial: 'int' = 0) -> 'np.ndarray'`
+
+y[n] = y[n-1] XOR x[n], with y[-1] = initial. Same length as bits.
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `bits` | `Any` | *required* |
+| `initial` | `int` | `0` |
+
+
+**Returns:** `np.ndarray`
+
+
+
 ### `dqpsk_demod(symbols: 'Any') -> 'DemodResult'`
 
 Demodulate differential QPSK. OUR code.
@@ -4319,6 +5807,29 @@ angles for inspection.
 
 
 **Returns:** `DemodResult`
+
+
+
+### `dqpsk_modulate(bits: 'Any', samples_per_symbol: 'int' = 1, pulse_shaping: 'bool' = False, beta: 'float' = 0.35, span_symbols: 'int' = 8, pad_symbols: 'int' = 0) -> 'np.ndarray'`
+
+Differential QPSK: each Gray-coded bit pair is a phase STEP of
+0 / +90 / 180 / -90 degrees (00, 01, 11, 10), dqpsk_demod's convention.
+A reference symbol goes first (N bits -> N/2 + 1 symbols).
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `bits` | `Any` | *required* |
+| `samples_per_symbol` | `int` | `1` |
+| `pulse_shaping` | `bool` | `False` |
+| `beta` | `float` | `0.35` |
+| `span_symbols` | `int` | `8` |
+| `pad_symbols` | `int` | `0` |
+
+
+**Returns:** `np.ndarray`
 
 
 
@@ -5149,6 +6660,27 @@ actually present rather than decoding unconditionally.
 
 
 
+### `frequency_response(filt: 'Any', sample_rate: 'float', n: 'int' = 1024) -> 'FrequencyResponse'`
+
+Response of FIR taps (1-D) or IIR second-order sections ((n, 6)).
+
+For checking a design before using it: where the passband ends, how far
+down the stopband is, how much the delay varies across the band.
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `filt` | `Any` | *required* |
+| `sample_rate` | `float` | *required* |
+| `n` | `int` | `1024` |
+
+
+**Returns:** `FrequencyResponse`
+
+
+
 ### `frequency_shift(iq: 'Any', sample_rate: 'float', shift_hz: 'float') -> 'np.ndarray'`
 
 Shift a complex signal up (positive) or down (negative) in frequency.
@@ -5187,7 +6719,7 @@ Inverse of to_db: dB back to a linear value.
 
 
 
-### `fsk_demod(iq: 'Any', sample_rate: 'float', threshold_hz: 'float | str | None' = 0.0, smooth_samples: 'int' = 0) -> 'np.ndarray'`
+### `fsk_demod(iq: 'Any', sample_rate: 'float', threshold_hz: 'float | str | None' = 0.0, smooth_samples: 'int' = 0, channel_bw_hz: 'float | None' = None) -> 'np.ndarray'`
 
 Demodulate 2-level frequency-shift keying. OUR code.
 
@@ -5214,6 +6746,14 @@ smooth_samples: if > 1, moving-average the instantaneous frequency over
     ~samples_per_symbol/2 is a good value). The raw per-sample frequency
     is noisy, and this is the difference between decoding and not at
     moderate SNR. Off by default -- the per-sample output stays exact.
+channel_bw_hz: if given, lowpass the IQ to +/- channel_bw_hz/2 before
+    the discriminator. The discriminator sees all the noise in the
+    sample rate otherwise, and smoothing its output cannot undo that.
+    Use the signal's Carson bandwidth, 2*(deviation + symbol_rate/2).
+    Measured against noncoherent-FSK theory at 8 samples/symbol with
+    smooth_samples=8 (tests/test_ber_theory.py): about 6 dB worse
+    without the filter (BER 6e-3 at 14 dB Eb/N0, theory 2e-6), on theory
+    with it (BER 1.8e-4 at 12 dB, theory 1.8e-4).
 
 Returns a uint8 per-sample bit stream (length len(iq)-1); feed to the
 timing helpers (sample_symbols for hardware captures with unknown delay,
@@ -5229,13 +6769,14 @@ GFSK/MSK well enough for typical ISM-band sensors and pagers.
 | `sample_rate` | `float` | *required* |
 | `threshold_hz` | `float | str | None` | `0.0` |
 | `smooth_samples` | `int` | `0` |
+| `channel_bw_hz` | `float | None` | `None` |
 
 
 **Returns:** `np.ndarray`
 
 
 
-### `fsk_demod_nlevel(iq: 'Any', sample_rate: 'float', n_levels: 'int' = 4, thresholds: 'Any | None' = None, smooth_samples: 'int' = 0) -> 'np.ndarray'`
+### `fsk_demod_nlevel(iq: 'Any', sample_rate: 'float', n_levels: 'int' = 4, thresholds: 'Any | None' = None, smooth_samples: 'int' = 0, channel_bw_hz: 'float | None' = None) -> 'np.ndarray'`
 
 Demodulate N-level FSK (4-FSK, etc.) and CPFSK. OUR code.
 
@@ -5246,18 +6787,21 @@ phase is a transmit-side property; the receiver still reads instantaneous
 frequency.
 
 thresholds: explicit frequency band centers (Hz); when given they define
-    the level count and n_levels is ignored. If None, n_levels centers are
-    spread uniformly across the observed frequency range -- fine for a
-    clean capture; pass measured centers for real signals.
+    the level count and n_levels is ignored. If None, the centers are
+    the means of n_levels clusters of the instantaneous frequency (1-D
+    k-means), so noise excursions do not stretch them as an evenly
+    spread range would.
 smooth_samples: if > 1, moving-average the instantaneous frequency over
     this many samples before slicing -- the same cheap matched-filter
     stand-in fsk_demod offers for the 2-level case, and it matters MORE
     here: N-level slicing packs the decision bands closer together, so the
     per-sample discriminator noise that a 2-level sign test shrugs off
     will scatter symbols across adjacent bands. ~samples_per_symbol/2 is a
-    good value. When None thresholds are used, the percentile band centers
-    are computed from the SMOOTHED frequency too, so the bands match what
+    good value. When None thresholds are used, the band centers are
+    computed from the SMOOTHED frequency too, so the bands match what
     is being sliced. Off by default -- the per-sample output stays exact.
+channel_bw_hz: lowpass the IQ to +/- channel_bw_hz/2 first, as in
+    fsk_demod (Carson: 2*(max deviation + symbol_rate/2)).
 
 Returns per-sample symbol indices 0..n_levels-1.
 
@@ -5271,6 +6815,7 @@ Returns per-sample symbol indices 0..n_levels-1.
 | `n_levels` | `int` | `4` |
 | `thresholds` | `Any | None` | `None` |
 | `smooth_samples` | `int` | `0` |
+| `channel_bw_hz` | `float | None` | `None` |
 
 
 **Returns:** `np.ndarray`
@@ -5318,6 +6863,50 @@ constant-envelope); the pad regions are silence.
 
 
 
+### `fsk_modulate_nlevel(symbols: 'Any', sample_rate: 'float', samples_per_symbol: 'int', deviations_hz: 'Any', pad_symbols: 'int' = 0) -> 'np.ndarray'`
+
+M-FSK (continuous phase): symbol index k -> frequency deviations_hz[k].
+Inverse of fsk_demod_nlevel with thresholds=deviations_hz. 4-FSK as in
+DMR/P25 is deviations_hz=(-3d, -d, d, 3d).
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `symbols` | `Any` | *required* |
+| `sample_rate` | `float` | *required* |
+| `samples_per_symbol` | `int` | *required* |
+| `deviations_hz` | `Any` | *required* |
+| `pad_symbols` | `int` | `0` |
+
+
+**Returns:** `np.ndarray`
+
+
+
+### `gaussian_taps(sps: 'int', bt: 'float' = 0.5, span_symbols: 'int' = 4) -> 'np.ndarray'`
+
+Gaussian pulse-shaping filter for GFSK/GMSK, unit DC gain.
+
+bt: the 3 dB bandwidth times the symbol period (GSM 0.3, Bluetooth 0.5).
+The taps sum to 1, so a long run of equal bits reaches the full
+deviation. Odd length, centred.
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `sps` | `int` | *required* |
+| `bt` | `float` | `0.5` |
+| `span_symbols` | `int` | `4` |
+
+
+**Returns:** `np.ndarray`
+
+
+
 ### `get_window(window: 'str | np.ndarray | None', n: 'int') -> 'np.ndarray'`
 
 Window vector of length n by name. sdr_dsp's own small set (hann,
@@ -5342,6 +6931,33 @@ one psd() applies internally.
 
 
 
+### `gfsk_modulate(bits: 'Any', sample_rate: 'float', samples_per_symbol: 'int', deviation_hz: 'float', bt: 'float' = 0.5, span_symbols: 'int' = 4, pad_symbols: 'int' = 0) -> 'np.ndarray'`
+
+Gaussian FSK: the +/-1 bit stream is smoothed by a Gaussian pulse
+before frequency modulation, which narrows the spectrum (Bluetooth:
+BT 0.5, h 0.32; many ISM sensors and pagers similar). Bit 1 -> +dev.
+bt: bandwidth-time product of the Gaussian (smaller = narrower spectrum,
+more ISI). fsk_demod demodulates it (use channel_bw_hz and
+smooth_samples, as for FSK).
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `bits` | `Any` | *required* |
+| `sample_rate` | `float` | *required* |
+| `samples_per_symbol` | `int` | *required* |
+| `deviation_hz` | `float` | *required* |
+| `bt` | `float` | `0.5` |
+| `span_symbols` | `int` | `4` |
+| `pad_symbols` | `int` | `0` |
+
+
+**Returns:** `np.ndarray`
+
+
+
 ### `hackrf_gain_model(lna_steps: 'Sequence[int]' = (0, 8, 16, 24, 32, 40), vga_steps: 'Sequence[int]' = (0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 34, 36, 38, 40, 42, 44, 46, 48, 50, 52, 54, 56, 58, 60, 62), *, use_amp: 'bool' = True) -> 'GainModel'`
 
 The HackRF One: LNA + optional +14 dB amp (frontend) and VGA (level).
@@ -5357,6 +6973,86 @@ The HackRF One: LNA + optional +14 dB amp (frontend) and VGA (level).
 
 
 **Returns:** `GainModel`
+
+
+
+### `hamming74_decode(bits: 'Any') -> 'FECResult'`
+
+Decode Hamming(7,4) blocks, correcting one error per block. Two or
+more errors in a block are miscorrected (as with any Hamming code).
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `bits` | `Any` | *required* |
+
+
+**Returns:** `FECResult`
+
+
+
+### `hamming74_encode(bits: 'Any') -> 'np.ndarray'`
+
+Hamming(7,4): each 4 data bits -> 7 bits (data then 3 parity),
+correcting any single bit error per block. len(bits) must be a multiple
+of 4.
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `bits` | `Any` | *required* |
+
+
+**Returns:** `np.ndarray`
+
+
+
+### `iir_apply(iq: 'Any', sos: 'Any') -> 'np.ndarray'`
+
+Apply an IIR (second-order sections) causally. Starts from rest.
+
+The recursion is scipy's ``sosfilt``: a per-sample feedback loop is the
+one filtering operation that numpy cannot vectorize, and a Python loop
+would be ~1000x slower. ``StreamingIIR`` carries the same filter's state
+across blocks. Complex IQ is filtered as a whole (real coefficients).
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `iq` | `Any` | *required* |
+| `sos` | `Any` | *required* |
+
+
+**Returns:** `np.ndarray`
+
+
+
+### `iir_apply_zero_phase(iq: 'Any', sos: 'Any') -> 'np.ndarray'`
+
+Apply an IIR forward and backward: zero phase, squared magnitude.
+
+The phase distortion of the forward pass is undone by the backward
+pass, so nothing is delayed or smeared in time, and the magnitude
+response is applied twice (a -3 dB cutoff becomes -6 dB, stopband
+attenuation doubles in dB). Needs the whole record: for analysis, not
+for streaming.
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `iq` | `Any` | *required* |
+| `sos` | `Any` | *required* |
+
+
+**Returns:** `np.ndarray`
 
 
 
@@ -5472,6 +7168,64 @@ float
 
 
 
+### `lfsr_sequence(length: 'int', taps: 'Any' = (7, 4), seed: 'Any' = None) -> 'np.ndarray'`
+
+Maximal-length (PN) bit sequence from a Fibonacci LFSR.
+
+taps: the polynomial's exponents, e.g. (7, 4) for x^7 + x^4 + 1 (the
+802.11 scrambler, period 127). seed: the m register bits, most recent
+first (default all ones). Each output bit is the XOR of the register
+bits at the tap delays, and is shifted in.
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `length` | `int` | *required* |
+| `taps` | `Any` | `(7, 4)` |
+| `seed` | `Any` | `None` |
+
+
+**Returns:** `np.ndarray`
+
+
+
+### `lms_equalize(symbols: 'Any', training: 'Any | None' = None, num_taps: 'int' = 11, mu: 'float' = 0.05, constellation: 'Any' = 'qpsk') -> 'EqualizerResult'`
+
+Normalized-LMS decision-feedback-free linear equalizer. OUR code.
+
+training: known transmitted symbols for the START of the stream (in the
+    constellation's unit-power scale). The equalizer adapts toward them,
+    then toward its own nearest-point decisions. Without training it is
+    decision-directed from the first symbol, which works only when the
+    eye is already open.
+num_taps: odd is natural (the centre tap is the reference); span at
+    least the channel's delay spread in symbols, with room to spare.
+mu:       normalized step, 0 < mu < 2; 0.01-0.1 trades tracking speed
+    for residual noise.
+constellation: "bpsk", "qpsk", "8psk", "16qam" (Gray conventions as in
+    the demods), or an array of points.
+The input is scaled to unit rms first; the output is in the
+constellation's unit-power scale, ready for the demod (qam16_demod with
+normalize=True rescales by rms anyway).
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `symbols` | `Any` | *required* |
+| `training` | `Any | None` | `None` |
+| `num_taps` | `int` | `11` |
+| `mu` | `float` | `0.05` |
+| `constellation` | `Any` | `'qpsk'` |
+
+
+**Returns:** `EqualizerResult`
+
+
+
 ### `make_device_impairments(seed: 'int') -> 'DeviceImpairments'`
 
 Draw a random-but-fixed impairment set — one repeatable virtual device.
@@ -5501,6 +7255,48 @@ DeviceImpairments
 
 
 
+### `manchester_decode(bits: 'Any', convention: 'str' = 'ieee', offset: 'int | None' = None) -> 'ManchesterResult'`
+
+Decode Manchester chips (``bits`` holds the chips, 2 per data bit).
+
+offset: which chip starts a bit pair. None tries both and keeps the one
+with fewer invalid pairs: a chip stream sampled from the air usually
+does not start on a bit boundary, and only the right pairing has a
+transition in every pair.
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `bits` | `Any` | *required* |
+| `convention` | `str` | `'ieee'` |
+| `offset` | `int | None` | `None` |
+
+
+**Returns:** `ManchesterResult`
+
+
+
+### `manchester_encode(bits: 'Any', convention: 'str' = 'ieee') -> 'np.ndarray'`
+
+Two chips per bit. convention "ieee" (802.3): 0 -> 1,0 and 1 -> 0,1
+(a rising mid-bit edge is a 1). "thomas" (G. E. Thomas): the opposite.
+Returns uint8 chips, twice as many as bits.
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `bits` | `Any` | *required* |
+| `convention` | `str` | `'ieee'` |
+
+
+**Returns:** `np.ndarray`
+
+
+
 ### `matched_filter(signal: 'Any', template: 'Any') -> 'np.ndarray'`
 
 Correlate a known template against a signal. OUR code.
@@ -5527,6 +7323,50 @@ np.correlate computes.)
 
 
 
+### `msk_modulate(bits: 'Any', sample_rate: 'float', samples_per_symbol: 'int', pad_symbols: 'int' = 0) -> 'np.ndarray'`
+
+Minimum-shift keying: continuous-phase FSK with modulation index 0.5
+(deviation = symbol_rate / 4), the narrowest orthogonal FSK, and
+constant envelope. Equivalent to fsk_modulate with deviation_hz =
+sample_rate / (4 * samples_per_symbol); GMSK is gfsk_modulate with that
+deviation and bt=0.3 (GSM).
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `bits` | `Any` | *required* |
+| `sample_rate` | `float` | *required* |
+| `samples_per_symbol` | `int` | *required* |
+| `pad_symbols` | `int` | `0` |
+
+
+**Returns:** `np.ndarray`
+
+
+
+### `nask_modulate(symbols: 'Any', samples_per_symbol: 'int', levels: 'Any' = (0.0, 0.3333333333333333, 0.6666666666666666, 1.0), pad_symbols: 'int' = 0) -> 'np.ndarray'`
+
+M-ASK: symbol index k (0..M-1) -> amplitude levels[k]. Inverse of
+nask_slice (pass the same levels). The default is 4 evenly spaced
+levels from off to full scale.
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `symbols` | `Any` | *required* |
+| `samples_per_symbol` | `int` | *required* |
+| `levels` | `Any` | `(0.0, 0.3333333333333333, 0.6666666666666666, 1.0)` |
+| `pad_symbols` | `int` | `0` |
+
+
+**Returns:** `np.ndarray`
+
+
+
 ### `nask_slice(envelope: 'Any', n_levels: 'int' = 4, levels: 'Any | None' = None) -> 'np.ndarray'`
 
 Slice an amplitude envelope into N levels (M-ASK). OUR code.
@@ -5535,10 +7375,10 @@ Generalizes 2-level OOK to N amplitude levels (4-ASK, 8-ASK). Returns a
 per-sample symbol index in 0..n_levels-1.
 
 levels: explicit amplitude centers; when given, they define the level
-count and n_levels is ignored. If None, n_levels centers are
-spread uniformly from the envelope's min to its max -- a reasonable default
-for a clean capture, but YOU can pass measured levels for real signals where
-the spacing isn't uniform.
+count and n_levels is ignored. If None, the centers are the means of
+n_levels clusters of the envelope (1-D k-means), so they follow the
+real levels, uniform or not, and noise peaks do not stretch them.
+Earlier versions spread them evenly from min to max.
 
 
 **Parameters:**
@@ -5579,6 +7419,40 @@ returned unchanged (nothing sensible to scale to).
 | `iq` | `Any` | *required* |
 | `mode` | `str` | `'peak'` |
 | `target` | `float` | `1.0` |
+
+
+**Returns:** `np.ndarray`
+
+
+
+### `notch(iq: 'Any', sample_rate: 'float', freq_hz: 'float', bandwidth_hz: 'float') -> 'np.ndarray'`
+
+Remove a narrow interferer (a spur, a carrier, a hum line). OUR code.
+
+Complex IQ: removes ONLY freq_hz (negative frequencies are distinct in
+IQ), by shifting it to 0 Hz, applying a DC blocker
+``y[n] = g*(x[n] - x[n-1]) + r*y[n-1]`` and shifting back. A real-tap
+notch would also cut the mirror frequency -freq_hz, which in IQ is a
+different, possibly wanted, signal.
+Real input: a standard second-order notch (both +/- freq_hz, as a real
+signal's spectrum is symmetric).
+
+bandwidth_hz: the -3 dB width of the notch. Narrower = less of the
+neighbouring signal lost, but a longer settling time (~sample_rate /
+(pi * bandwidth_hz) samples) and a slower response to a drifting spur.
+
+Causal (starts from rest), so the first few time constants still hold
+the interferer.
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `iq` | `Any` | *required* |
+| `sample_rate` | `float` | *required* |
+| `freq_hz` | `float` | *required* |
+| `bandwidth_hz` | `float` | *required* |
 
 
 **Returns:** `np.ndarray`
@@ -5676,9 +7550,14 @@ Returns complex64 baseband (real-valued amplitude, zero phase).
 
 Threshold an OOK envelope into a 0/1 stream. OUR code.
 
-threshold: level above which a sample is '1'. If None, uses the midpoint
-between the envelope's min and max (a simple, robust default for a clean
-capture). Returns a uint8 array of 0/1.
+threshold: level above which a sample is '1'. If None, the midpoint
+between the means of the 'off' and 'on' clusters (2-level k-means on
+the envelope). Earlier versions used the midpoint of the envelope's min
+and max, which noise peaks drag upward: 4-6 dB worse than theory.
+The automatic threshold assumes both levels occur in the input; on a
+record that is all 'off' (noise only) it splits the noise in two, so
+gate with find_bursts first, or pass threshold. Returns a uint8 array
+of 0/1.
 
 
 **Parameters:**
@@ -5712,6 +7591,38 @@ loader's normalization (``load_iq`` divides int8 by 128).
 
 
 **Returns:** `float`
+
+
+
+### `pll(iq: 'Any', sample_rate: 'float', loop_bw: 'float' = 0.01, damping: 'float' = 0.707, initial_hz: 'float' = 0.0) -> 'PLLResult'`
+
+Second-order phase-locked loop on a tone or residual carrier. OUR code.
+
+Locks an NCO to the strongest tone near ``initial_hz`` and follows it:
+an AM carrier, the FM stereo pilot (after filtering to it), a CW beacon,
+a reference tone for clock measurement. The phase detector is the exact
+angle of ``x * exp(-j*phase)``, so it works for any amplitude. For
+modulated signals use carrier_recovery (its detectors ignore the data);
+this loop expects an unmodulated carrier.
+
+loop_bw, damping: as carrier_recovery (normalized to the sample rate).
+Pull-in is about +/- 2*loop_bw*sample_rate around initial_hz; for a tone
+further away start from estimate_cfo. Per-sample Python loop: ~1 s per
+million samples.
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `iq` | `Any` | *required* |
+| `sample_rate` | `float` | *required* |
+| `loop_bw` | `float` | `0.01` |
+| `damping` | `float` | `0.707` |
+| `initial_hz` | `float` | `0.0` |
+
+
+**Returns:** `PLLResult`
 
 
 
@@ -5757,7 +7668,7 @@ so the responsibility is yours.
 
 
 
-### `psd(iq: 'Any', sample_rate: 'float', nfft: 'int' = 1024, window: 'str | np.ndarray | None' = 'hann', center_freq: 'float' = 0.0, scaling: 'str' = 'density') -> 'tuple[np.ndarray, np.ndarray]'`
+### `psd(iq: 'Any', sample_rate: 'float', nfft: 'int' = 1024, window: 'str | np.ndarray | None' = 'hann', center_freq: 'float' = 0.0, scaling: 'str' = 'density', average: 'str' = 'mean') -> 'tuple[np.ndarray, np.ndarray]'`
 
 Power spectral density of a complex signal via Welch averaging. OUR code.
 
@@ -5776,6 +7687,15 @@ scaling:   "density" (default) -> dB relative to 1 (unit^2)/Hz: the
            sample_rate. This is what a spectrum display wants. A tone
            between bins reads lower by the window's scalloping loss (up to
            1.4 dB for Hann).
+average:   how the frames combine. "mean" (default): Welch, the
+           estimate of the power spectrum. "max": peak hold, the
+           highest level each bin reached in any frame (catches bursts
+           and hoppers that a mean dilutes). "min": the quietest frame
+           per bin (the noise floor under intermittent signals).
+           "median": robust to a few loud frames. Only "mean" is an
+           unbiased power estimate; max and min of noise sit above and
+           below the true density by an amount that grows with the
+           number of frames.
 freqs_hz:  frequency axis centered on center_freq, fftshifted (low->high).
 psd_db:    10*log10 of the averaged, scaled power spectrum.
 
@@ -5796,6 +7716,7 @@ occupied_bandwidth, snr_db -- confidently wrong on short inputs.)
 | `window` | `str | np.ndarray | None` | `'hann'` |
 | `center_freq` | `float` | `0.0` |
 | `scaling` | `str` | `'density'` |
+| `average` | `str` | `'mean'` |
 
 
 **Returns:** `tuple[np.ndarray, np.ndarray]`
@@ -5826,6 +7747,29 @@ here than for QPSK.
 
 
 **Returns:** `DemodResult`
+
+
+
+### `psk8_modulate(bits: 'Any', samples_per_symbol: 'int' = 1, pulse_shaping: 'bool' = False, beta: 'float' = 0.35, span_symbols: 'int' = 8, pad_symbols: 'int' = 0) -> 'np.ndarray'`
+
+8-PSK: 3 Gray-coded bits per symbol, sector k at phase k*45 degrees.
+Inverse of psk8_demod. len(bits) must be a multiple of 3.
+Returns complex64, unit magnitude symbols.
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `bits` | `Any` | *required* |
+| `samples_per_symbol` | `int` | `1` |
+| `pulse_shaping` | `bool` | `False` |
+| `beta` | `float` | `0.35` |
+| `span_symbols` | `int` | `8` |
+| `pad_symbols` | `int` | `0` |
+
+
+**Returns:** `np.ndarray`
 
 
 
@@ -5883,6 +7827,29 @@ normalize=False if you've already scaled the signal yourself.
 
 
 **Returns:** `DemodResult`
+
+
+
+### `qam16_modulate(bits: 'Any', samples_per_symbol: 'int' = 1, pulse_shaping: 'bool' = False, beta: 'float' = 0.35, span_symbols: 'int' = 8, pad_symbols: 'int' = 0) -> 'np.ndarray'`
+
+16-QAM: 4 bits per symbol, 2 Gray-coded bits per axis (I first) on
+levels {-3, -1, +1, +3}, scaled to unit average power (/sqrt(10)).
+Inverse of qam16_demod. len(bits) must be a multiple of 4.
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `bits` | `Any` | *required* |
+| `samples_per_symbol` | `int` | `1` |
+| `pulse_shaping` | `bool` | `False` |
+| `beta` | `float` | `0.35` |
+| `span_symbols` | `int` | `8` |
+| `pad_symbols` | `int` | `0` |
+
+
+**Returns:** `np.ndarray`
 
 
 
@@ -5975,6 +7942,37 @@ is never near your signal in the first place. See docs/DC_SPIKE.md.
 | Parameter | Type | Default |
 |---|---|---|
 | `iq` | `Any` | *required* |
+
+
+**Returns:** `np.ndarray`
+
+
+
+### `resample_fractional(iq: 'Any', ratio: 'float', antialias: 'bool' = True) -> 'np.ndarray'`
+
+Resample by any real ratio (out rate = ratio * in rate). OUR code.
+
+A cubic Lagrange (Farrow) interpolator evaluates the signal at
+t_k = k / ratio input samples, so the ratio need not be rational with
+small terms: 2.4 Msps -> 2.048 Msps is ratio 0.85333..., which
+resample_poly would only manage as 128/150 with a 6,000-tap filter.
+
+antialias: for ratio < 1, lowpass to 0.45 * ratio of the input rate
+    first (a cubic interpolator alone rejects little, so a decimating
+    call would alias). Turn off if the signal is already band-limited.
+The cubic interpolator itself is accurate to ~-50 dB for content below
+~1/8 of the sample rate and droops toward Nyquist: oversample the
+input (resample_poly up by 2-4 first) when content reaches Nyquist.
+Output sample 0 is input time 0.
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `iq` | `Any` | *required* |
+| `ratio` | `float` | *required* |
+| `antialias` | `bool` | `True` |
 
 
 **Returns:** `np.ndarray`
@@ -6119,6 +8117,27 @@ Returns a uint8 array with one entry per symbol period.
 | `bits` | `Any` | *required* |
 | `samples_per_symbol` | `int` | *required* |
 | `active` | `Any | None` | `None` |
+
+
+**Returns:** `np.ndarray`
+
+
+
+### `scramble(bits: 'Any', taps: 'Any' = (7, 4), seed: 'Any' = None) -> 'np.ndarray'`
+
+Multiplicative (self-synchronizing) scrambler:
+y[n] = x[n] XOR y[n - d1] XOR y[n - d2] ... The receiver's
+``descramble`` needs no alignment: after m correct bits it is in step.
+A channel bit error is multiplied (one error becomes 1 + len(taps)).
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `bits` | `Any` | *required* |
+| `taps` | `Any` | `(7, 4)` |
+| `seed` | `Any` | `None` |
 
 
 **Returns:** `np.ndarray`
@@ -6284,6 +8303,38 @@ Returns (freqs_hz, times_s, sxx_db) where sxx_db has shape
 
 
 
+### `squelch(iq: 'Any', threshold_dbfs: 'float', time_constant: 'int' = 256, hysteresis_db: 'float' = 3.0, hang: 'int' = 0) -> 'SquelchResult'`
+
+Gate a signal on its smoothed power. OUR code.
+
+threshold_dbfs: open when the smoothed power rises above this (dBFS:
+                a full-scale complex sinusoid, |x| = 1, is 0 dBFS).
+time_constant:  samples of the one-pole power smoother. Longer = steadier
+                decision on noisy power, slower to open (a squelch on
+                FM audio usually wants ~10-50 ms).
+hysteresis_db:  close only when the power falls this far BELOW the
+                threshold, so a signal hovering at the threshold does
+                not chatter open and shut.
+hang:           samples to stay open after the power drops (bridges
+                gaps between syllables or packets).
+Whole-record and causal: the decision at sample n uses samples <= n.
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `iq` | `Any` | *required* |
+| `threshold_dbfs` | `float` | *required* |
+| `time_constant` | `int` | `256` |
+| `hysteresis_db` | `float` | `3.0` |
+| `hang` | `int` | `0` |
+
+
+**Returns:** `SquelchResult`
+
+
+
 ### `ssb_demod(iq: 'Any', sample_rate: 'float', sideband: 'str' = 'usb', bfo_hz: 'float' = 0.0) -> 'np.ndarray'`
 
 Demodulate single-sideband (USB or LSB). OUR code.
@@ -6392,6 +8443,13 @@ Larger errors are acquired on SOME patterns (Gardner takes 1% at 0.01
 about one burst in five); for a dependable lock either widen the loop or
 hand it a better sps from estimate_symbol_rate. In 5 dB noise all three
 lock on most bursts and cycle-slip on roughly one in ten.
+
+Cost in AWGN, Gardner at 4 sps on RRC QPSK/BPSK (tests/test_ber_theory.py
+pins the chain within 1 dB of theory): the loop's timing jitter costs
+~0.2 dB of Eb/N0 against ideal sampling at loop_bw 0.01, ~0.05 dB at
+0.002. Over 200k symbols, BPSK at 3 dB Eb/N0 slipped a symbol 4 times at
+loop_bw 0.01 and never at 0.005; at 5 dB, and for QPSK at 3 dB, none.
+So: a wide loop to acquire, a narrow one for long low-SNR streams.
 early_late is the classic early-late gate; on random data its +/-T/4 taps
 see uncancelled ISI from neighbouring symbols (high "self-noise"), so it
 tracks the least and should be read as the teaching baseline. Gardner is
@@ -6424,6 +8482,10 @@ Convert linear values to dB.
 power=True  : x is a power quantity      -> 10*log10(x)
 power=False : x is an amplitude/voltage  -> 20*log10(x)
 epsilon floors the input so zeros don't produce -inf.
+Negative and complex values are taken by magnitude (|x|): pass an FFT
+bin or a complex sample straight in. (Until 2026-12-24 a complex input
+was cast to float first, which silently dropped its imaginary part:
+to_db(0.5j) read -200 dB.)
 
 
 **Parameters:**
@@ -6471,6 +8533,50 @@ filter to spread it into a pulse. Returns a complex64 array sps times longer.
 |---|---|---|
 | `symbols` | `Any` | *required* |
 | `sps` | `int` | *required* |
+
+
+**Returns:** `np.ndarray`
+
+
+
+### `viterbi_decode(symbols: 'Any', polys: 'Any' = (121, 91), constraint_length: 'int' = 7, terminated: 'bool' = True) -> 'FECResult'`
+
+Maximum-likelihood decoding of ``conv_encode``'s output.
+
+symbols: hard bits (uint8/bool 0/1) or soft values (float: > 0 means a 1
+is more likely, larger = surer -- e.g. bpsk_demod's soft output, or
+received BPSK amplitudes). Soft decisions are worth ~2 dB over hard.
+terminated: the encoder appended K-1 zero bits (they are removed).
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `symbols` | `Any` | *required* |
+| `polys` | `Any` | `(121, 91)` |
+| `constraint_length` | `int` | `7` |
+| `terminated` | `bool` | `True` |
+
+
+**Returns:** `FECResult`
+
+
+
+### `whiten(bits: 'Any', taps: 'Any' = (7, 4), seed: 'Any' = None) -> 'np.ndarray'`
+
+Additive scrambling: bits XOR lfsr_sequence. Applying it twice with
+the same taps and seed restores the bits. Both ends must start the LFSR
+at the same point (a frame boundary).
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `bits` | `Any` | *required* |
+| `taps` | `Any` | `(7, 4)` |
+| `seed` | `Any` | `None` |
 
 
 **Returns:** `np.ndarray`
@@ -6538,6 +8644,12 @@ a SIMPLE demod: it assumes the signal is already carrier-aligned (no Costas
 loop / carrier recovery). For captures with a residual carrier offset,
 correct it first (see estimate_cfo / frequency_shift) -- the library does
 not auto-recover the carrier.
+
+normalize_phase: remove a CONSTANT phase offset first, by rotating by
+-angle(mean(iq**2))/2. Squaring removes the data, so this works on any
+bit pattern, but it cannot tell theta from theta + pi: an offset beyond
++/-90 degrees comes out inverted (all bits flipped). Resolve that with a
+known preamble or use DBPSK. It does nothing for a frequency offset.
 
 Returns DemodResult(bits, soft): bits uint8 (0/1), soft the real-part
 decision statistic (useful for confidence / plotting a constellation).
@@ -6885,7 +8997,7 @@ actually present rather than decoding unconditionally.
 
 
 
-### `fsk_demod(iq: 'Any', sample_rate: 'float', threshold_hz: 'float | str | None' = 0.0, smooth_samples: 'int' = 0) -> 'np.ndarray'`
+### `fsk_demod(iq: 'Any', sample_rate: 'float', threshold_hz: 'float | str | None' = 0.0, smooth_samples: 'int' = 0, channel_bw_hz: 'float | None' = None) -> 'np.ndarray'`
 
 Demodulate 2-level frequency-shift keying. OUR code.
 
@@ -6912,6 +9024,14 @@ smooth_samples: if > 1, moving-average the instantaneous frequency over
     ~samples_per_symbol/2 is a good value). The raw per-sample frequency
     is noisy, and this is the difference between decoding and not at
     moderate SNR. Off by default -- the per-sample output stays exact.
+channel_bw_hz: if given, lowpass the IQ to +/- channel_bw_hz/2 before
+    the discriminator. The discriminator sees all the noise in the
+    sample rate otherwise, and smoothing its output cannot undo that.
+    Use the signal's Carson bandwidth, 2*(deviation + symbol_rate/2).
+    Measured against noncoherent-FSK theory at 8 samples/symbol with
+    smooth_samples=8 (tests/test_ber_theory.py): about 6 dB worse
+    without the filter (BER 6e-3 at 14 dB Eb/N0, theory 2e-6), on theory
+    with it (BER 1.8e-4 at 12 dB, theory 1.8e-4).
 
 Returns a uint8 per-sample bit stream (length len(iq)-1); feed to the
 timing helpers (sample_symbols for hardware captures with unknown delay,
@@ -6927,13 +9047,14 @@ GFSK/MSK well enough for typical ISM-band sensors and pagers.
 | `sample_rate` | `float` | *required* |
 | `threshold_hz` | `float | str | None` | `0.0` |
 | `smooth_samples` | `int` | `0` |
+| `channel_bw_hz` | `float | None` | `None` |
 
 
 **Returns:** `np.ndarray`
 
 
 
-### `fsk_demod_nlevel(iq: 'Any', sample_rate: 'float', n_levels: 'int' = 4, thresholds: 'Any | None' = None, smooth_samples: 'int' = 0) -> 'np.ndarray'`
+### `fsk_demod_nlevel(iq: 'Any', sample_rate: 'float', n_levels: 'int' = 4, thresholds: 'Any | None' = None, smooth_samples: 'int' = 0, channel_bw_hz: 'float | None' = None) -> 'np.ndarray'`
 
 Demodulate N-level FSK (4-FSK, etc.) and CPFSK. OUR code.
 
@@ -6944,18 +9065,21 @@ phase is a transmit-side property; the receiver still reads instantaneous
 frequency.
 
 thresholds: explicit frequency band centers (Hz); when given they define
-    the level count and n_levels is ignored. If None, n_levels centers are
-    spread uniformly across the observed frequency range -- fine for a
-    clean capture; pass measured centers for real signals.
+    the level count and n_levels is ignored. If None, the centers are
+    the means of n_levels clusters of the instantaneous frequency (1-D
+    k-means), so noise excursions do not stretch them as an evenly
+    spread range would.
 smooth_samples: if > 1, moving-average the instantaneous frequency over
     this many samples before slicing -- the same cheap matched-filter
     stand-in fsk_demod offers for the 2-level case, and it matters MORE
     here: N-level slicing packs the decision bands closer together, so the
     per-sample discriminator noise that a 2-level sign test shrugs off
     will scatter symbols across adjacent bands. ~samples_per_symbol/2 is a
-    good value. When None thresholds are used, the percentile band centers
-    are computed from the SMOOTHED frequency too, so the bands match what
+    good value. When None thresholds are used, the band centers are
+    computed from the SMOOTHED frequency too, so the bands match what
     is being sliced. Off by default -- the per-sample output stays exact.
+channel_bw_hz: lowpass the IQ to +/- channel_bw_hz/2 first, as in
+    fsk_demod (Carson: 2*(max deviation + symbol_rate/2)).
 
 Returns per-sample symbol indices 0..n_levels-1.
 
@@ -6969,6 +9093,7 @@ Returns per-sample symbol indices 0..n_levels-1.
 | `n_levels` | `int` | `4` |
 | `thresholds` | `Any | None` | `None` |
 | `smooth_samples` | `int` | `0` |
+| `channel_bw_hz` | `float | None` | `None` |
 
 
 **Returns:** `np.ndarray`
@@ -7029,10 +9154,10 @@ Generalizes 2-level OOK to N amplitude levels (4-ASK, 8-ASK). Returns a
 per-sample symbol index in 0..n_levels-1.
 
 levels: explicit amplitude centers; when given, they define the level
-count and n_levels is ignored. If None, n_levels centers are
-spread uniformly from the envelope's min to its max -- a reasonable default
-for a clean capture, but YOU can pass measured levels for real signals where
-the spacing isn't uniform.
+count and n_levels is ignored. If None, the centers are the means of
+n_levels clusters of the envelope (1-D k-means), so they follow the
+real levels, uniform or not, and noise peaks do not stretch them.
+Earlier versions spread them evenly from min to max.
 
 
 **Parameters:**
@@ -7071,9 +9196,14 @@ level). Feed to ``ook_slice`` to recover bits.
 
 Threshold an OOK envelope into a 0/1 stream. OUR code.
 
-threshold: level above which a sample is '1'. If None, uses the midpoint
-between the envelope's min and max (a simple, robust default for a clean
-capture). Returns a uint8 array of 0/1.
+threshold: level above which a sample is '1'. If None, the midpoint
+between the means of the 'off' and 'on' clusters (2-level k-means on
+the envelope). Earlier versions used the midpoint of the envelope's min
+and max, which noise peaks drag upward: 4-6 dB worse than theory.
+The automatic threshold assumes both levels occur in the input; on a
+record that is all 'off' (noise only) it splits the noise in two, so
+gate with find_bursts first, or pass threshold. Returns a uint8 array
+of 0/1.
 
 
 **Parameters:**
@@ -7348,6 +9478,53 @@ Returns complex64 baseband.
 
 
 
+### `dbpsk_modulate(bits: 'Any', samples_per_symbol: 'int' = 1, pulse_shaping: 'bool' = False, beta: 'float' = 0.35, span_symbols: 'int' = 8, pad_symbols: 'int' = 0) -> 'np.ndarray'`
+
+Differential BPSK: bit 1 flips the phase by pi, bit 0 keeps it.
+A reference symbol (phase 0) goes first, so N bits give N + 1 symbols;
+dbpsk_demod returns the N bits from them. Needs no carrier phase on
+receive.
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `bits` | `Any` | *required* |
+| `samples_per_symbol` | `int` | `1` |
+| `pulse_shaping` | `bool` | `False` |
+| `beta` | `float` | `0.35` |
+| `span_symbols` | `int` | `8` |
+| `pad_symbols` | `int` | `0` |
+
+
+**Returns:** `np.ndarray`
+
+
+
+### `dqpsk_modulate(bits: 'Any', samples_per_symbol: 'int' = 1, pulse_shaping: 'bool' = False, beta: 'float' = 0.35, span_symbols: 'int' = 8, pad_symbols: 'int' = 0) -> 'np.ndarray'`
+
+Differential QPSK: each Gray-coded bit pair is a phase STEP of
+0 / +90 / 180 / -90 degrees (00, 01, 11, 10), dqpsk_demod's convention.
+A reference symbol goes first (N bits -> N/2 + 1 symbols).
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `bits` | `Any` | *required* |
+| `samples_per_symbol` | `int` | `1` |
+| `pulse_shaping` | `bool` | `False` |
+| `beta` | `float` | `0.35` |
+| `span_symbols` | `int` | `8` |
+| `pad_symbols` | `int` | `0` |
+
+
+**Returns:** `np.ndarray`
+
+
+
 ### `fm_modulate(message: 'Any', sample_rate: 'float', deviation_hz: 'float') -> 'np.ndarray'`
 
 FM-modulate a real message into IQ. Inverse of fm_demod. OUR code.
@@ -7417,6 +9594,121 @@ constant-envelope); the pad regions are silence.
 
 
 
+### `fsk_modulate_nlevel(symbols: 'Any', sample_rate: 'float', samples_per_symbol: 'int', deviations_hz: 'Any', pad_symbols: 'int' = 0) -> 'np.ndarray'`
+
+M-FSK (continuous phase): symbol index k -> frequency deviations_hz[k].
+Inverse of fsk_demod_nlevel with thresholds=deviations_hz. 4-FSK as in
+DMR/P25 is deviations_hz=(-3d, -d, d, 3d).
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `symbols` | `Any` | *required* |
+| `sample_rate` | `float` | *required* |
+| `samples_per_symbol` | `int` | *required* |
+| `deviations_hz` | `Any` | *required* |
+| `pad_symbols` | `int` | `0` |
+
+
+**Returns:** `np.ndarray`
+
+
+
+### `gaussian_taps(sps: 'int', bt: 'float' = 0.5, span_symbols: 'int' = 4) -> 'np.ndarray'`
+
+Gaussian pulse-shaping filter for GFSK/GMSK, unit DC gain.
+
+bt: the 3 dB bandwidth times the symbol period (GSM 0.3, Bluetooth 0.5).
+The taps sum to 1, so a long run of equal bits reaches the full
+deviation. Odd length, centred.
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `sps` | `int` | *required* |
+| `bt` | `float` | `0.5` |
+| `span_symbols` | `int` | `4` |
+
+
+**Returns:** `np.ndarray`
+
+
+
+### `gfsk_modulate(bits: 'Any', sample_rate: 'float', samples_per_symbol: 'int', deviation_hz: 'float', bt: 'float' = 0.5, span_symbols: 'int' = 4, pad_symbols: 'int' = 0) -> 'np.ndarray'`
+
+Gaussian FSK: the +/-1 bit stream is smoothed by a Gaussian pulse
+before frequency modulation, which narrows the spectrum (Bluetooth:
+BT 0.5, h 0.32; many ISM sensors and pagers similar). Bit 1 -> +dev.
+bt: bandwidth-time product of the Gaussian (smaller = narrower spectrum,
+more ISI). fsk_demod demodulates it (use channel_bw_hz and
+smooth_samples, as for FSK).
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `bits` | `Any` | *required* |
+| `sample_rate` | `float` | *required* |
+| `samples_per_symbol` | `int` | *required* |
+| `deviation_hz` | `float` | *required* |
+| `bt` | `float` | `0.5` |
+| `span_symbols` | `int` | `4` |
+| `pad_symbols` | `int` | `0` |
+
+
+**Returns:** `np.ndarray`
+
+
+
+### `msk_modulate(bits: 'Any', sample_rate: 'float', samples_per_symbol: 'int', pad_symbols: 'int' = 0) -> 'np.ndarray'`
+
+Minimum-shift keying: continuous-phase FSK with modulation index 0.5
+(deviation = symbol_rate / 4), the narrowest orthogonal FSK, and
+constant envelope. Equivalent to fsk_modulate with deviation_hz =
+sample_rate / (4 * samples_per_symbol); GMSK is gfsk_modulate with that
+deviation and bt=0.3 (GSM).
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `bits` | `Any` | *required* |
+| `sample_rate` | `float` | *required* |
+| `samples_per_symbol` | `int` | *required* |
+| `pad_symbols` | `int` | `0` |
+
+
+**Returns:** `np.ndarray`
+
+
+
+### `nask_modulate(symbols: 'Any', samples_per_symbol: 'int', levels: 'Any' = (0.0, 0.3333333333333333, 0.6666666666666666, 1.0), pad_symbols: 'int' = 0) -> 'np.ndarray'`
+
+M-ASK: symbol index k (0..M-1) -> amplitude levels[k]. Inverse of
+nask_slice (pass the same levels). The default is 4 evenly spaced
+levels from off to full scale.
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `symbols` | `Any` | *required* |
+| `samples_per_symbol` | `int` | *required* |
+| `levels` | `Any` | `(0.0, 0.3333333333333333, 0.6666666666666666, 1.0)` |
+| `pad_symbols` | `int` | `0` |
+
+
+**Returns:** `np.ndarray`
+
+
+
 ### `ook_modulate(bits: 'Any', samples_per_symbol: 'int', high: 'float' = 1.0, low: 'float' = 0.0, pad_symbols: 'int' = 0) -> 'np.ndarray'`
 
 On-off keying: bit 1 -> carrier on, bit 0 -> off. Inverse of ook_slice.
@@ -7454,6 +9746,29 @@ Returns complex64 baseband (real-valued amplitude, zero phase).
 
 
 
+### `psk8_modulate(bits: 'Any', samples_per_symbol: 'int' = 1, pulse_shaping: 'bool' = False, beta: 'float' = 0.35, span_symbols: 'int' = 8, pad_symbols: 'int' = 0) -> 'np.ndarray'`
+
+8-PSK: 3 Gray-coded bits per symbol, sector k at phase k*45 degrees.
+Inverse of psk8_demod. len(bits) must be a multiple of 3.
+Returns complex64, unit magnitude symbols.
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `bits` | `Any` | *required* |
+| `samples_per_symbol` | `int` | `1` |
+| `pulse_shaping` | `bool` | `False` |
+| `beta` | `float` | `0.35` |
+| `span_symbols` | `int` | `8` |
+| `pad_symbols` | `int` | `0` |
+
+
+**Returns:** `np.ndarray`
+
+
+
 ### `pulse_shape(symbols: 'Any', sps: 'int', span_symbols: 'int' = 8, beta: 'float' = 0.35) -> 'np.ndarray'`
 
 Upsample symbols and shape them with an RRC pulse. OUR code.
@@ -7472,6 +9787,29 @@ receive. Returns the shaped complex64 baseband signal.
 | `sps` | `int` | *required* |
 | `span_symbols` | `int` | `8` |
 | `beta` | `float` | `0.35` |
+
+
+**Returns:** `np.ndarray`
+
+
+
+### `qam16_modulate(bits: 'Any', samples_per_symbol: 'int' = 1, pulse_shaping: 'bool' = False, beta: 'float' = 0.35, span_symbols: 'int' = 8, pad_symbols: 'int' = 0) -> 'np.ndarray'`
+
+16-QAM: 4 bits per symbol, 2 Gray-coded bits per axis (I first) on
+levels {-3, -1, +1, +3}, scaled to unit average power (/sqrt(10)).
+Inverse of qam16_demod. len(bits) must be a multiple of 4.
+
+
+**Parameters:**
+
+| Parameter | Type | Default |
+|---|---|---|
+| `bits` | `Any` | *required* |
+| `samples_per_symbol` | `int` | `1` |
+| `pulse_shaping` | `bool` | `False` |
+| `beta` | `float` | `0.35` |
+| `span_symbols` | `int` | `8` |
+| `pad_symbols` | `int` | `0` |
 
 
 **Returns:** `np.ndarray`
@@ -8830,6 +11168,29 @@ to roughly normalized audio, otherwise raw radians/sample.
 #### `reset(self) -> 'None'`
 
 Forget all carried history, e.g. after a retune or a stream restart.
+
+
+
+
+### class `StreamingIIR`
+
+``iir_apply`` with the second-order sections' state carried across
+blocks. Output for a stream of blocks is identical to ``iir_apply`` on
+the concatenated stream (both start from rest).
+
+
+**Constructor:** `StreamingIIR(self, sos: 'np.ndarray') -> 'None'`
+
+| Parameter | Type | Default |
+|---|---|---|
+| `sos` | `np.ndarray` | *required* |
+
+
+**Methods:**
+
+#### `reset(self) -> 'None'`
+
+Forget the filter state, e.g. after a retune.
 
 
 

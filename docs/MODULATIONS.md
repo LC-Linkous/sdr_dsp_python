@@ -2,14 +2,18 @@
 
 This library demodulates the modulations you actually encounter on accessible
 bands with a software-defined radio: analog voice, ISM-band digital schemes, and
-the approachable digital phase/frequency/amplitude families. **It is not a
-modem.** Channel coding (FEC), equalization, and high-order QAM beyond the
-demonstrations below are out of scope by design.
+the approachable digital phase/frequency/amplitude families, plus the pieces
+a receiver chain around them needs: recovery loops, adaptive equalizers
+(`lms_equalize`, `cma_equalize`), line codes, scrambling and FEC
+(`core.coding`). Protocol stacks (a specific standard's framing, interleaving
+and higher layers) are out of scope: the library gives the building blocks.
 
 The status column is honest about what "supported" means:
 
 - **Supported** — the algorithm is sound and not fragile, and is tested on
-  synthetic ground truth. Of these, only FM has so far been validated on real
+  synthetic ground truth. For every digital scheme that includes a bit error
+  rate curve against the closed-form AWGN result (see "Measured against
+  theory" below). Of these, only FM has so far been validated on real
   over-the-air captures; the rest are expected to work on a reasonable real
   signal but have not yet been checked against one.
 - **Demonstrable** — works on a clean/strong capture or a known parameter (e.g.
@@ -28,22 +32,40 @@ The status column is honest about what "supported" means:
 | SSB (USB/LSB) | analog | `ssb_demod` | Supported | Sideband selected in frequency domain. Ham voice, marine/aviation HF. |
 | DSB-SC | analog | `dsb_sc_demod` | Supported | Both sidebands, carrier suppressed. The AM/SSB midpoint. |
 | CW / Morse | on-off (audio) | `cw_decode` | Supported | Tone + envelope + timing + lookup. Hand-keyed timing is loose; may need tuning. |
-| OOK / ASK | digital amplitude | `ook_envelope`, `ook_slice` | Supported | Key fobs, cheap ISM sensors, garage doors. |
-| M-ASK (4-ASK…) | digital amplitude | `nask_slice` | Supported | N amplitude levels; pass explicit levels for real signals. |
-| 2-FSK | digital frequency | `fsk_demod` | Supported | Weather stations, TPMS, IoT, POCSAG pagers. |
+| OOK / ASK | digital amplitude | `ook_envelope`, `ook_slice` | Supported | Key fobs, cheap ISM sensors, garage doors. Usually Manchester-coded (`manchester_decode`). |
+| M-ASK (4-ASK…) | digital amplitude | `nask_slice` | Supported | N amplitude levels, found automatically (k-means) or passed explicitly. |
+| 2-FSK | digital frequency | `fsk_demod` | Supported | Weather stations, TPMS, IoT, POCSAG pagers. Pass `channel_bw_hz` (Carson bandwidth): without it the discriminator is ~6 dB worse. |
 | 4-FSK / CPFSK | digital frequency | `fsk_demod_nlevel` | Supported | DMR, P25, some pagers. CPFSK recovers the same way. |
-| GFSK | digital frequency | `fsk_demod` | Supported | Bluetooth, nRF24. Gaussian shaping is transmit-side; FSK demod recovers it. |
-| MSK / GMSK | digital frequency | `fsk_demod` | Demonstrable | GSM, AIS. Basic FSK recovery works; full demod of specific protocols out of scope. |
+| GFSK | digital frequency | `fsk_demod` | Supported | Bluetooth, nRF24. `gfsk_modulate` transmits it. |
+| MSK / GMSK | digital frequency | `fsk_demod` | Supported | GSM, AIS. `msk_modulate`, and `gfsk_modulate` with BT 0.3 for GMSK. Protocol framing out of scope. |
 | BPSK | digital phase | `bpsk_demod` | Supported | Needs rough carrier alignment (use `carrier_recovery`). PSK31, data links. |
 | QPSK | digital phase | `qpsk_demod` | Supported | Coherent; recover carrier + timing first. Gray-coded. Satellites, data links. |
-| 8-PSK | digital phase | `psk8_demod` | Demonstrable | Coherent; 45° spacing demands good recovery + SNR. Harder on an 8-bit SDR. |
+| 8-PSK | digital phase | `psk8_demod` | Supported | Coherent; 45° spacing demands good recovery and ~4 dB more SNR than QPSK. Harder on an 8-bit SDR. |
 | DBPSK / DQPSK | digital phase | `dbpsk_demod`, `dqpsk_demod` | Supported | Differential — **no carrier recovery needed**. Robust, block-friendly. |
-| QAM-16 | amplitude+phase | `qam16_demod` | Demonstrable | Needs carrier + timing + amplitude scaling. Works on clean/strong captures; not a robust modem (no equalizer). |
+| QAM-16 | amplitude+phase | `qam16_demod` | Supported | Needs carrier + timing + amplitude scaling, and over the air an equalizer (`lms_equalize`); the tests recover it through a 4-tap multipath channel. |
 | DSSS | spread spectrum | `dsss_despread` | Demonstrable | Despreads with a **known** code. Blind code recovery is out of scope. |
 | FHSS | spread spectrum | `fhss_detect_hops` | Visualize-only | See and track hops via spectrogram. Blind decode needs the hop sequence — out of scope. |
-| QAM-64/256 | amplitude+phase | — | Out of scope | Needs equalization + the full modem stack. |
+| QAM-64/256 | amplitude+phase | — | Not provided | The equalizer exists; the demods do not (an 8-bit SDR's ~40 dB of dynamic range limits them anyway). |
 | Higher PSK (16-PSK+) | digital phase | — | Out of scope | SNR demands exceed practical use here. |
-| FEC / channel coding | — | — | Out of scope | This is a DSP/demod library, not a codec. |
+| FEC / channel coding | — | `core.coding` | Supported | Hamming(7,4); K=7 rate-1/2 convolutional code with hard/soft Viterbi; Manchester and differential coding; LFSR whitening and self-synchronizing scrambling. |
+
+## Measured against theory
+
+`tests/test_ber_theory.py` measures each digital demod's bit error rate in
+AWGN at two Eb/N0 points and requires it within 0.5 dB of the closed-form
+curve (`ber_theory` gives the curves):
+
+| Scheme | Result |
+|---|---|
+| BPSK, QPSK, 8-PSK, 16-QAM (coherent, Gray) | on theory |
+| DBPSK, DQPSK | on theory |
+| OOK (envelope, automatic threshold) | on noncoherent theory; was 4-6 dB off before the threshold fix |
+| 2-FSK (discriminator with `channel_bw_hz`) | within 1 dB of noncoherent theory; ~6 dB off without the filter |
+| M-ASK, 4-FSK automatic levels | as good as the true levels |
+| Full chain: RRC pulses, timing and carrier offset, matched filter, Gardner, Costas, demod | within 0.2-0.5 dB of theory at the loop defaults (the timing loop's jitter) |
+
+These tests failed on the code as it stood before the fixes, which is how
+the OOK and FSK problems were found.
 
 ## What a demodulator returns
 
