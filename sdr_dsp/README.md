@@ -20,7 +20,7 @@ the edges. Developed and tested against a **HackRF One** (through
 [hackrfpy](https://pypi.org/project/hackrfpy/)), but the core processes IQ
 from any source.
 
-Source, issues, documentation and the 50 example scripts:
+Source, issues, documentation and the 53 example scripts:
 [github.com/LC-Linkous/sdr_dsp_python](https://github.com/LC-Linkous/sdr_dsp_python).
 
 ## Install

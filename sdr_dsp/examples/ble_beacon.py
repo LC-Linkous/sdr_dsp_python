@@ -56,7 +56,11 @@ PREAMBLE = 0xAA                          # for an access address whose LSB is 0
 ADV_ACCESS_ADDRESS = 0x8E89BED6
 CRC_INIT_ADV = 0x555555
 ADV_NONCONN_IND = 0x2
-AD_FLAGS, AD_COMPLETE_NAME = 0x01, 0x09
+PDU_TYPES = {0x0: "ADV_IND", 0x1: "ADV_DIRECT_IND", 0x2: "ADV_NONCONN_IND",
+             0x3: "SCAN_REQ", 0x4: "SCAN_RSP", 0x5: "CONNECT_IND",
+             0x6: "ADV_SCAN_IND"}
+CARRIES_ADV_DATA = {0x0, 0x2, 0x4, 0x6}       # AdvA then AdvData
+AD_FLAGS, AD_SHORT_NAME, AD_COMPLETE_NAME = 0x01, 0x08, 0x09
 
 
 # --- packet layer -----------------------------------------------------------
@@ -136,7 +140,11 @@ def packet_bits(pdu, channel):
 
 def parse_packet(bits, channel):
     """Inverse of packet_bits from the access address on. Returns a dict with
-    the PDU fields, the name, and whether the CRC checks; None if too short."""
+    the PDU fields, the name, and whether the CRC checks; None if too short.
+
+    Any advertising-channel PDU parses; the AdvA address and AdvData fields
+    are filled for the types that carry them (ADV_IND, ADV_NONCONN_IND,
+    SCAN_RSP, ADV_SCAN_IND) and None otherwise."""
     aa = bits_lsb_first(ADV_ACCESS_ADDRESS.to_bytes(4, "little"))
     if len(bits) < 32 + 16 or not np.array_equal(bits[:32], aa):
         return None
@@ -148,14 +156,19 @@ def parse_packet(bits, channel):
     body = whiten(bits[32:32 + total], channel)
     pdu_bits, crc_bits = body[:-24], body[-24:]
     pdu = np.packbits(pdu_bits, bitorder="little").tobytes()
-    fields, ad = {}, pdu[8:]
-    i = 0
-    while i + 1 < len(ad) and ad[i]:          # length, type, data (bounded:
-        fields[ad[i + 1]] = ad[i + 2:i + 1 + ad[i]]   # a bad CRC can mean garbage)
-        i += 1 + ad[i]
-    return {"pdu_type": pdu[0] & 0x0F, "tx_random": bool(pdu[0] & 0x40),
-            "address": pdu[2:8][::-1], "flags": fields.get(AD_FLAGS),
-            "name": fields.get(AD_COMPLETE_NAME, b"").decode("utf-8", "replace"),
+    kind = pdu[0] & 0x0F
+    fields = {}
+    if kind in CARRIES_ADV_DATA:
+        ad, i = pdu[8:], 0
+        while i + 1 < len(ad) and ad[i]:          # length, type, data (bounded:
+            fields[ad[i + 1]] = ad[i + 2:i + 1 + ad[i]]   # a bad CRC can mean garbage)
+            i += 1 + ad[i]
+    name = fields.get(AD_COMPLETE_NAME, fields.get(AD_SHORT_NAME, b""))
+    return {"pdu_type": kind, "pdu_name": PDU_TYPES.get(kind, f"type {kind}"),
+            "tx_random": bool(pdu[0] & 0x40),
+            "address": pdu[2:8][::-1] if kind in CARRIES_ADV_DATA else None,
+            "flags": fields.get(AD_FLAGS), "fields": fields,
+            "name": name.decode("utf-8", "replace"), "length": length,
             "crc_ok": bool(np.array_equal(crc24(pdu_bits), crc_bits))}
 
 

@@ -43,6 +43,9 @@ NEEDS_HARDWARE = {
     "hackrf_probe.py",         # file-path probes: tests/test_probe.py
     "live_433_capture.py", "live_spectrum.py", "live_fm_listen.py",
     "collect_sample_data.py",  # tests/test_collect_sample_data.py
+    "noaa_weather_radio.py",   # live; its --file path: tests/test_noaa_weather_radio.py
+    "ble_receiver.py",         # live; its --file path: tests/test_ble_receiver.py
+    "narrowband_recorder.py",  # live; its --file path: tests/test_narrowband_recorder.py
 }
 
 

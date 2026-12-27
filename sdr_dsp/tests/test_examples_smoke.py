@@ -159,6 +159,9 @@ def test_example_imports_cleanly(path, tmp_path):
 
     Catches broken import lines without executing main(). Run from tmp_path so
     a cwd-relative sys.path entry cannot accidentally rescue a bad import.
+    `python examples/foo.py` puts examples/ itself on sys.path[0], which is
+    what lets an example import a sibling (hackrf_capture, ble_beacon);
+    runpy.run_path does not, so the script's folder is added here to match.
     """
     missing = _missing_optional_deps(path)
     if missing:
@@ -166,6 +169,7 @@ def test_example_imports_cleanly(path, tmp_path):
 
     code = (
         "import runpy, sys\n"
+        f"sys.path.insert(0, {str(path.parent)!r})\n"
         f"sys.argv = ['{path.name}']\n"
         f"runpy.run_path({str(path)!r}, run_name='_smoke_')\n"
     )

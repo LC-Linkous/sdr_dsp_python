@@ -268,7 +268,7 @@ print(int(((received > 0) != coded).sum()), "channel errors ->",
 
 ### Runnable Examples
 
-There are 50 scripts in [`sdr_dsp/examples/`](sdr_dsp/examples), catalogued in
+There are 53 scripts in [`sdr_dsp/examples/`](sdr_dsp/examples), catalogued in
 [`docs/EXAMPLES.md`](docs/EXAMPLES.md) with what each one needs. A few to
 start with:
 

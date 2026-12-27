@@ -9,6 +9,54 @@ that have hooks, but have not been implemented yet.
 
 
 
+## 2026-12-27 — TX gain curve; NOAA weather radio, BLE receiver, narrowband recorder
+
+**Results from the bench** (KY4ZR, Windows):
+- The Ctrl-C fix works: both beacons stop at once.
+- TX gain, measured as BLE RSSI on a phone about 6 ft away with the
+  telescoping antenna: -108 dBm at --tx-gain 0, -77 dBm at 30. That is 31 dB
+  over 30 dB of gain, about 1 dB per dB.
+
+**New examples, for the next real-signal tests:**
+- `examples/noaa_weather_radio.py`: one 2 Msps capture tuned to 162.300 MHz
+  holds all seven NWR channels 100-250 kHz above the LO.
+  - It ranks the channels, records the strongest through a streaming FM
+    chain (2 Msps -> 50 kHz -> 12.5 kHz audio) to WAV, and decodes SAME
+    headers with `fsk_demod`.
+  - The bit clock is found by trying every sampling phase and byte alignment
+    for the preamble + ZCZC/NNNN pattern, because voice around the bursts
+    would bias a clock estimated over the whole recording.
+  - On a synthetic capture, a SAME header is decoded after the full
+    FM/interpolate/mix/filter/demod round trip. The chain runs at 0.32 of
+    real time on the 2-core CI-class machine.
+  - De-emphasis is optional (off by default): no published NWR pre-emphasis
+    figure was found.
+- `examples/ble_receiver.py`: the receive twin of `ble_beacon.py`, for the
+  ESP32 test.
+  - Bursts are detected 12 dB above the measured noise floor, not by
+    `find_bursts`' automatic threshold, which sits at half the strongest
+    peak and would miss weak devices next to a phone.
+  - Demodulation: `fsk_demod` with its automatic threshold (which absorbs
+    the transmitter's frequency error), `sample_symbols`, then the access
+    address, CRC and parse.
+  - The frequency offset is estimated from the data. A plain mean, or the
+    midpoint of the 1 and 0 frequencies, read a 40 kHz offset as 47-65 kHz,
+    because the GFSK intersymbol interference does not average out over one
+    short packet. The data-aided estimate regenerates the decoded bits'
+    trajectory and takes the median difference: within 2 kHz at high SNR,
+    and decoding across BLE's +-150 kHz offset range at 11 dB SNR.
+  - Devices are grouped by address, with names taken only from good-CRC
+    packets: a corrupted packet's name can be garbage.
+  - `ble_beacon.parse_packet` now handles every advertising PDU type and
+    fills AdvA/AdvData only for the types that carry them.
+- `examples/narrowband_recorder.py`: one channel cut to 25 kHz on the fly
+  (2 Msps -> 125 kHz -> 25 kHz), about 12 MB a minute, for HF captures
+  (W1AW CW, WWV, SSB) small enough to send.
+- `test_examples_smoke` now puts the script's folder on `sys.path` as
+  `python examples/x.py` does, so an example may import a sibling at module
+  level (`ble_receiver` imports `ble_beacon`'s packet layer). The ban on
+  `sys.path` edits inside examples stays.
+
 ## 2026-12-27 — Transmit enabled: HackRFSink, cw_encode, Morse and BLE beacons
 
 The transmit path had never been keyed: `HackRFSink.transmit()` stopped at
