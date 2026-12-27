@@ -1,14 +1,14 @@
-<!-- Thanks -- but this project is NOT accepting pull requests at the moment.
-     See CONTRIBUTING.md: the API is still moving between minor versions and
-     PRs go stale faster than they can be reviewed. This PR will be closed
-     unreviewed with a pointer there.
+<!-- Thanks for the pull request! See CONTRIBUTING.md. Anything beyond a
+     small fix is best discussed in an issue first. -->
 
-     What to do instead:
-       * Bug, wrong output, stale doc  -> open an issue with the bug template.
-         If you have a fix, paste the diff into the issue; it will be read.
-       * Something you ran on a board  -> the hardware/bench report template.
-       * A feature idea                -> the feature template.
-       * Your own direction            -> fork freely; the license permits it.
+**What this changes and why**
 
-     If you are reading this because PRs have since been reopened and the
-     template was not updated, say so in the PR and it will be fixed. -->
+
+**Related issue** (if any): #
+
+**Checklist**
+- [ ] One change per PR
+- [ ] A test for it (for code changes), or a note on why there isn't one
+- [ ] `uv run pytest`, `uv run ruff check . ../docs/dev_handbook` and `uv run mypy` pass (from `sdr_dsp/`)
+- [ ] If a docstring changed: the API handbook is regenerated (see CONTRIBUTING.md)
+- [ ] I agree to license this contribution under GPL-2.0-or-later
