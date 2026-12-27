@@ -4,7 +4,7 @@ version = "0.3.0"
 description = "A device-agnostic digital signal processing library for software-defined radio IQ."
 readme = "README.md"
 requires-python = ">=3.11"
-license = "GPL-2.0-only"
+license = "GPL-2.0-or-later"
 license-files = ["LICENSE*"]
 authors = [{ name = "LC-Linkous" }]
 keywords = ["sdr", "dsp", "iq", "radio", "signal-processing", "hackrf"]
