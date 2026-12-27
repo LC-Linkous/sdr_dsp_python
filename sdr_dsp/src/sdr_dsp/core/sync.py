@@ -20,7 +20,7 @@ from __future__ import annotations
 import csv
 import os
 from dataclasses import dataclass
-from typing import Any, Literal, overload
+from typing import Any, Literal, NamedTuple, overload
 
 import numpy as np
 from ._validate import one_of, positive
@@ -56,6 +56,24 @@ class LoopDiagnostics:
                 w.writerow([i, float(self.error[i]), float(self.estimate[i]),
                             int(self.lock[i])])
         return str(path)
+
+
+def _loop_gains(loop_bw: float, damping: float) -> tuple[float, float]:
+    """Proportional and integral gains of the second-order loop filter used
+    by carrier_recovery, symbol_sync and pll (unit detector gain), from the
+    normalized noise bandwidth B_n*T = loop_bw and the damping ratio
+    (Rice, Digital Communications: A Discrete-Time Approach, 2009, eq. C.61):
+        theta = loop_bw / (damping + 1/(4*damping))
+        alpha = 4*damping*theta / (1 + 2*damping*theta + theta^2)
+        beta  = 4*theta^2      / (1 + 2*damping*theta + theta^2)
+    Measured on the carrier loop: the closed loop passes white phase jitter
+    with gain 2*B_n, B_n = loop_bw to 1 % at 0.01 and 4.5 % at 0.05; a
+    frequency ramp of R rad/sample^2 leaves a standing phase error R/beta.
+    (tests/test_sync.py)
+    """
+    theta = loop_bw / (damping + 1.0 / (4.0 * damping))
+    denom = 1.0 + 2.0 * damping * theta + theta * theta
+    return (4.0 * damping * theta) / denom, (4.0 * theta * theta) / denom
 
 
 def _lock_trace(
@@ -212,11 +230,7 @@ def carrier_recovery(
         diag = LoopDiagnostics(err, est, np.zeros(0, bool), False)
         return (out, diag) if diagnostics else out
 
-    # second-order loop filter gains from loop_bw + damping (standard form)
-    theta = loop_bw / (damping + 1.0 / (4.0 * damping))
-    denom = 1.0 + 2.0 * damping * theta + theta * theta
-    alpha = (4.0 * damping * theta) / denom
-    beta = (4.0 * theta * theta) / denom
+    alpha, beta = _loop_gains(loop_bw, damping)
 
     # The Costas detectors below are LINEAR in the signal amplitude
     # (sign(I)*Q is |s|*sin(phase error)), so without normalization the loop
@@ -373,6 +387,13 @@ def symbol_sync(
     about one burst in five); for a dependable lock either widen the loop or
     hand it a better sps from estimate_symbol_rate. In 5 dB noise all three
     lock on most bursts and cycle-slip on roughly one in ten.
+
+    Cost in AWGN, Gardner at 4 sps on RRC QPSK/BPSK (tests/test_ber_theory.py
+    pins the chain within 1 dB of theory): the loop's timing jitter costs
+    ~0.2 dB of Eb/N0 against ideal sampling at loop_bw 0.01, ~0.05 dB at
+    0.002. Over 200k symbols, BPSK at 3 dB Eb/N0 slipped a symbol 4 times at
+    loop_bw 0.01 and never at 0.005; at 5 dB, and for QPSK at 3 dB, none.
+    So: a wide loop to acquire, a narrow one for long low-SNR streams.
     early_late is the classic early-late gate; on random data its +/-T/4 taps
     see uncancelled ISI from neighbouring symbols (high "self-noise"), so it
     tracks the least and should be read as the teaching baseline. Gardner is
@@ -396,12 +417,9 @@ def symbol_sync(
     # no timing to recover, so leave the scale at 1 and let the loop idle
     power = float(np.mean(np.abs(iq) ** 2))
     norm = (1.0 / power if power > 0 else 1.0) / TED_GAIN[method]
-    # second-order loop filter gains from loop_bw + damping (standard form,
-    # identical to carrier_recovery)
-    theta = loop_bw / (damping + 1.0 / (4.0 * damping))
-    denom = 1.0 + 2.0 * damping * theta + theta * theta
-    alpha = (4.0 * damping * theta) / denom      # proportional (timing phase)
-    beta = (4.0 * theta * theta) / denom         # integral (symbol-rate error)
+    # proportional (timing phase) and integral (symbol-rate error) gains,
+    # the same loop filter as carrier_recovery
+    alpha, beta = _loop_gains(loop_bw, damping)
     max_step = sps / 4.0
 
     def interp(pos: float) -> Any:
@@ -487,3 +505,63 @@ def symbol_sync(
     if csv_path:
         diag.to_csv(csv_path)
     return (syms, diag) if diagnostics else syms
+
+
+# ---------------------------------------------------------------------------
+# PHASE-LOCKED LOOP
+# ---------------------------------------------------------------------------
+class PLLResult(NamedTuple):
+    """output: the input de-rotated by the loop's phase (a locked tone sits
+    at 0 Hz, phase 0; complex64). phase_rad: the NCO phase per sample.
+    freq_hz: the NCO frequency per sample (the tracked tone's frequency
+    once locked). error: the phase detector output (radians)."""
+
+    output: np.ndarray
+    phase_rad: np.ndarray
+    freq_hz: np.ndarray
+    error: np.ndarray
+
+
+def pll(
+    iq: Any,
+    sample_rate: float,
+    loop_bw: float = 0.01,
+    damping: float = 0.707,
+    initial_hz: float = 0.0,
+) -> PLLResult:
+    """Second-order phase-locked loop on a tone or residual carrier. OUR code.
+
+    Locks an NCO to the strongest tone near ``initial_hz`` and follows it:
+    an AM carrier, the FM stereo pilot (after filtering to it), a CW beacon,
+    a reference tone for clock measurement. The phase detector is the exact
+    angle of ``x * exp(-j*phase)``, so it works for any amplitude. For
+    modulated signals use carrier_recovery (its detectors ignore the data);
+    this loop expects an unmodulated carrier.
+
+    loop_bw, damping: as carrier_recovery (normalized to the sample rate).
+    Pull-in is about +/- 2*loop_bw*sample_rate around initial_hz; for a tone
+    further away start from estimate_cfo. Per-sample Python loop: ~1 s per
+    million samples.
+    """
+    fs = positive("sample_rate", sample_rate)
+    positive("loop_bw", loop_bw)
+    positive("damping", damping)
+    x = np.asarray(iq, dtype=np.complex64)
+    n = len(x)
+    out = np.empty(n, np.complex64)
+    ph = np.empty(n)
+    fr = np.empty(n)
+    er = np.empty(n)
+    alpha, beta = _loop_gains(loop_bw, damping)
+    phase = 0.0
+    freq = 2 * np.pi * float(initial_hz) / fs        # rad/sample
+    for i in range(n):
+        s = x[i] * np.exp(-1j * phase)
+        e = float(np.angle(s)) if s != 0 else 0.0
+        out[i] = s
+        ph[i] = phase
+        er[i] = e
+        freq += beta * e
+        fr[i] = freq
+        phase += freq + alpha * e
+    return PLLResult(out, ph, fr * fs / (2 * np.pi), er)

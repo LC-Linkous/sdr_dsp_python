@@ -198,3 +198,37 @@ def test_find_frames_rejects_a_demod_result_and_non_bits():
     with pytest.raises(ValueError, match="bits"):
         find_frames(np.array([0, 1, 2, 1]))
     assert find_frames(res.bits) == []                 # the right call, no frame in 3 bits
+
+
+# --- mutation audit 2026-12-24 ----------------------------------------------
+def test_frames_are_found_at_every_bit_offset():
+    """Bits from the air start anywhere: a frame must be found at odd and even
+    offsets alike, with its exact bit_offset (the sync word's first bit)."""
+    rng = np.random.default_rng(12)
+    frame = build_frame(b"hello", preamble_bits=0)
+    for off in range(17):
+        lead = rng.integers(0, 2, off).astype(np.uint8)
+        found = [f for f in find_frames(np.r_[lead, frame]) if f["crc_ok"]]
+        assert len(found) == 1 and found[0]["payload"] == b"hello", off
+        assert found[0]["bit_offset"] == off
+
+
+def test_frame_layout_preamble_length_limit():
+    assert build_frame(b"", preamble_bits=7)[:7].tolist() == [1, 0, 1, 0, 1, 0, 1]
+    assert len(build_frame(b"x" * 255)) > 0
+    with pytest.raises(ValueError, match="255"):
+        build_frame(b"x" * 256)
+    # a frame cut short at the end of the stream is not reported
+    f = build_frame(b"truncated", preamble_bits=0)
+    assert find_frames(f[:-9]) == []
+
+
+def test_default_sync_word_is_the_documented_wire_value():
+    """0xE589 is part of the frame format (see framing.py); a change would
+    silently break every recorded or remote frame. And it must stay a good
+    sync word: autocorrelation side-lobes at most 5 against a peak of 16."""
+    assert int("".join(map(str, DEFAULT_SYNC)), 2) == 0xE589
+    b = 2.0 * DEFAULT_SYNC - 1
+    ac = np.correlate(b, b, "full")
+    assert ac[len(b) - 1] == 16
+    assert np.max(np.abs(np.delete(ac, len(b) - 1))) <= 5

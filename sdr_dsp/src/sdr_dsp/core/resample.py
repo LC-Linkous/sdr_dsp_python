@@ -174,3 +174,74 @@ def interpolate(
     factor = positive_int("factor", factor)
     return resample_poly(iq, factor, 1, half_len=half_len,
                          compensate_delay=compensate_delay)
+
+
+def resample_fractional(iq: Any, ratio: float, antialias: bool = True) -> np.ndarray:
+    """Resample by any real ratio (out rate = ratio * in rate). OUR code.
+
+    A cubic Lagrange (Farrow) interpolator evaluates the signal at
+    t_k = k / ratio input samples, so the ratio need not be rational with
+    small terms: 2.4 Msps -> 2.048 Msps is ratio 0.85333..., which
+    resample_poly would only manage as 128/150 with a 6,000-tap filter.
+
+    antialias: for ratio < 1, lowpass to 0.45 * ratio of the input rate
+        first (a cubic interpolator alone rejects little, so a decimating
+        call would alias). Turn off if the signal is already band-limited.
+    The cubic interpolator itself is accurate to ~-50 dB for content below
+    ~1/8 of the sample rate and droops toward Nyquist: oversample the
+    input (resample_poly up by 2-4 first) when content reaches Nyquist.
+    Output sample 0 is input time 0.
+    """
+    from .filters import design_lowpass, fir_apply_centered
+    if not ratio > 0:
+        raise ValueError(f"ratio must be > 0, got {ratio!r}")
+    x = np.asarray(iq)
+    complex_in = np.iscomplexobj(x)
+    x = x.astype(np.complex128 if complex_in else np.float64)
+    n = len(x)
+    out_dtype = np.complex64 if complex_in else np.float64
+    if n == 0:
+        return np.zeros(0, dtype=out_dtype)
+    if antialias and ratio < 1:
+        ntaps = int(min(4001, max(31, 8 / ratio))) | 1
+        x = fir_apply_centered(x, design_lowpass(1.0, 0.45 * ratio, num_taps=ntaps)).astype(x.dtype)
+    m = int(np.floor((n - 1) * ratio)) + 1
+    t = np.arange(m) / ratio
+    i = np.floor(t).astype(np.int64)
+    mu = t - i
+    xp = np.concatenate([x[:1], x, x[-1:], x[-1:]])        # edge hold for n-1, n+1, n+2
+    xm1, x0, x1, x2 = xp[i], xp[i + 1], xp[i + 2], xp[i + 3]
+    # cubic Lagrange through (-1, 0, 1, 2) in Farrow form
+    c0 = x0
+    c1 = -xm1 / 3 - x0 / 2 + x1 - x2 / 6
+    c2 = (xm1 + x1) / 2 - x0
+    c3 = (x2 - xm1) / 6 + (x0 - x1) / 2
+    y = ((c3 * mu + c2) * mu + c1) * mu + c0
+    return y.astype(out_dtype)
+
+
+def cic_decimate(iq: Any, factor: int, stages: int = 3, delay: int = 1) -> np.ndarray:
+    """Cascaded integrator-comb decimator, unity DC gain. OUR code.
+
+    The multiplier-free decimator that FPGAs and SDR firmware use for large
+    rate changes: ``stages`` moving sums of length factor*delay, then keep
+    every ``factor``-th sample. Its response is |sinc|^stages: nulls at
+    every multiple of the output rate (where aliases would land), but a
+    passband droop (-0.7 dB at 1/8 of the output rate, -2.7 dB at 1/4 for 3
+    stages). Use it for the big first step and a short FIR (decimate, or
+    frequency_response to design a droop compensator) for the last 2-4x.
+    Computed as running sums in float64 (no integer wrap to manage).
+    Causal: delay of stages*(factor*delay - 1)/2 input samples.
+    """
+    factor = positive_int("factor", factor)
+    stages = positive_int("stages", stages)
+    delay = positive_int("delay", delay)
+    x = np.asarray(iq)
+    complex_in = np.iscomplexobj(x)
+    y = x.astype(np.complex128 if complex_in else np.float64)
+    L = factor * delay
+    for _ in range(stages):
+        c = np.cumsum(np.concatenate([np.zeros(L, y.dtype), y]))
+        y = (c[L:] - c[:-L]) / L
+    out = y[factor - 1::factor] if len(y) else y
+    return out.astype(np.complex64 if complex_in else np.float64)

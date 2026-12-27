@@ -58,6 +58,7 @@ def psd(
     window: str | np.ndarray | None = "hann",
     center_freq: float = 0.0,
     scaling: str = "density",
+    average: str = "mean",
 ) -> tuple[np.ndarray, np.ndarray]:
     """Power spectral density of a complex signal via Welch averaging. OUR code.
 
@@ -76,6 +77,15 @@ def psd(
                sample_rate. This is what a spectrum display wants. A tone
                between bins reads lower by the window's scalloping loss (up to
                1.4 dB for Hann).
+    average:   how the frames combine. "mean" (default): Welch, the
+               estimate of the power spectrum. "max": peak hold, the
+               highest level each bin reached in any frame (catches bursts
+               and hoppers that a mean dilutes). "min": the quietest frame
+               per bin (the noise floor under intermittent signals).
+               "median": robust to a few loud frames. Only "mean" is an
+               unbiased power estimate; max and min of noise sit above and
+               below the true density by an amount that grows with the
+               number of frames.
     freqs_hz:  frequency axis centered on center_freq, fftshifted (low->high).
     psd_db:    10*log10 of the averaged, scaled power spectrum.
 
@@ -88,6 +98,7 @@ def psd(
     _v.positive("sample_rate", sample_rate)
     if scaling not in ("density", "dbfs"):
         raise ValueError(f"scaling must be 'density' or 'dbfs', got {scaling!r}")
+    _v.one_of("average", average, ("mean", "max", "min", "median"))
     iq = np.asarray(iq)
     nfft = _v.positive_int("nfft", nfft)
     if len(iq) < nfft:
@@ -98,12 +109,22 @@ def psd(
     win_power = np.sum(win ** 2)  # for power normalization
 
     nframes = len(iq) // nfft
-    acc = np.zeros(nfft, dtype=np.float64)
-    for k in range(nframes):
-        seg = iq[k * nfft:(k + 1) * nfft]
-        spec = np.fft.fftshift(np.fft.fft(seg * win))
-        acc += (np.abs(spec) ** 2)
-    acc /= nframes
+    if average == "mean":
+        acc = np.zeros(nfft, dtype=np.float64)
+        for k in range(nframes):
+            seg = iq[k * nfft:(k + 1) * nfft]
+            spec = np.fft.fftshift(np.fft.fft(seg * win))
+            acc += (np.abs(spec) ** 2)
+        acc /= nframes
+    else:
+        frames = np.asarray(iq[: nframes * nfft]).reshape(nframes, nfft) * win
+        pw = np.abs(np.fft.fftshift(np.fft.fft(frames, axis=1), axes=1)) ** 2
+        if average == "max":
+            acc = pw.max(axis=0)
+        elif average == "min":
+            acc = pw.min(axis=0)
+        else:
+            acc = np.median(pw, axis=0)
     if scaling == "density":
         # window power and sample rate -> power per Hz
         acc /= (sample_rate * win_power)

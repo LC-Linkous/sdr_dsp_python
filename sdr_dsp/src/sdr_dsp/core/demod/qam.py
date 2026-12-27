@@ -3,13 +3,15 @@
 QAM combines amplitude AND phase to pack more bits per symbol (QAM-16 = 4
 bits). It is the most demanding modulation in this library: the 16 points are
 close together, so it needs good carrier recovery, good timing recovery,
-amplitude normalization, and ideally channel equalization.
+amplitude normalization, and over the air an equalizer.
 
-HONEST SCOPE: this is DEMONSTRABLE on a clean, strong capture (or synthetic
-signal), NOT robust reception. On an 8-bit SDR like the HackRF, with no
-equalizer, real over-the-air QAM-16 at low SNR will have errors. We provide it
-to show the principle and to work on good captures -- not to claim a QAM modem.
-See MODULATIONS.md and HARDWARE.md for the honest status.
+In AWGN, with recovered symbols, qam16_demod is on the Gray-coded QAM-16
+theory curve (tests/test_ber_theory.py). Over a real channel, multipath and
+filter ripple smear the 16 points into each other; equalize first
+(lms_equalize with constellation="16qam", trained on a known preamble) --
+the tests recover it through a 4-tap multipath channel that leaves 5+ % bit
+errors unequalized. It has not been run on an over-the-air capture; see
+MODULATIONS.md and HARDWARE.md.
 """
 
 from __future__ import annotations

@@ -556,3 +556,26 @@ def test_complex_taps_are_refused_not_truncated():
             apply(IQ, taps)
     with pytest.raises(TypeError, match="taps must be real"):
         S.stream.StreamingFIR(taps)
+
+
+@pytest.mark.parametrize("nfft", [256, 1024])
+def test_occupied_bandwidth_of_white_noise_is_the_fraction_of_fs(nfft):
+    """Full-band white noise: the 99 % bandwidth is 0.99 * fs. The span is
+    counted inclusively (hi - lo + one bin), which lands within a bin of it;
+    an exclusive count would be two bins short."""
+    from sdr_dsp.core import occupied_bandwidth
+    rng = np.random.default_rng(7)
+    fs, n = 1e6, 1 << 21
+    x = rng.standard_normal(n) + 1j * rng.standard_normal(n)
+    assert abs(occupied_bandwidth(x, fs, 0.99, nfft=nfft) - 0.99 * fs) < 0.75 * fs / nfft
+
+
+def test_estimate_cfo_does_not_depend_on_the_tone_phase():
+    from sdr_dsp.core import estimate_cfo
+    fs = 1e6
+    # on a bin of the 8192-point segments, so every segment sees the same
+    # phase: a real-part spectrum would vanish at ph = pi/2
+    f0 = 100 * fs / 8192
+    for ph in (0.0, 1.7, 2.4, -2.4, np.pi / 2):     # pi/2: Re(X) = 0 at the tone
+        x = np.exp(1j * (2 * np.pi * f0 * np.arange(65_536) / fs + ph))
+        assert estimate_cfo(x, fs) == pytest.approx(f0, abs=fs / 8192)

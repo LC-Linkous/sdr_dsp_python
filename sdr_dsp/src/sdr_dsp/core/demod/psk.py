@@ -23,6 +23,12 @@ def bpsk_demod(iq: Any, normalize_phase: bool = True) -> DemodResult:
     correct it first (see estimate_cfo / frequency_shift) -- the library does
     not auto-recover the carrier.
 
+    normalize_phase: remove a CONSTANT phase offset first, by rotating by
+    -angle(mean(iq**2))/2. Squaring removes the data, so this works on any
+    bit pattern, but it cannot tell theta from theta + pi: an offset beyond
+    +/-90 degrees comes out inverted (all bits flipped). Resolve that with a
+    known preamble or use DBPSK. It does nothing for a frequency offset.
+
     Returns DemodResult(bits, soft): bits uint8 (0/1), soft the real-part
     decision statistic (useful for confidence / plotting a constellation).
     """

@@ -335,3 +335,47 @@ def test_capture_health_clip_sees_both_int8_rails():
     # and on the Q rail too
     iq = (0 + 1j * codes.astype(np.float32) / 128).astype(np.complex64)
     assert capture_health(iq, 2e6)["clip_fraction"] == pytest.approx(2 / 256)
+
+
+# --- mutation audit 2026-12-24: the level fields themselves were unpinned ---
+def test_capture_health_peak_fields_are_exact():
+    """peak = the largest |I| or |Q| (as a fraction of full scale); adc_counts
+    = peak * 2**(adc_bits - 1); peak_dbfs = 20*log10(peak)."""
+    from sdr_dsp.core import capture_health
+    x = np.full(20_000, 0.1 + 0.05j, np.complex64)
+    x[::7] = -0.25 + 0.0j                                  # the peak is on a NEGATIVE rail of I
+    h = capture_health(x, 1e6)
+    assert h["adc_counts"] == pytest.approx(0.25 * 128, rel=1e-6)
+    assert h["peak_dbfs"] == pytest.approx(20 * np.log10(0.25), abs=1e-4)
+
+
+def test_power_dbfs_of_noise_is_its_variance():
+    """power_dbfs is mean power: complex noise of variance s2 reads
+    10*log10(s2), not the median (which is ln 2 lower)."""
+    from sdr_dsp.core import power_dbfs
+    rng = np.random.default_rng(3)
+    s2 = 0.02
+    x = np.sqrt(s2 / 2) * (rng.standard_normal(400_000) + 1j * rng.standard_normal(400_000))
+    assert power_dbfs(x) == pytest.approx(10 * np.log10(s2), abs=0.02)
+
+
+def test_capture_health_peak_on_the_q_axis():
+    from sdr_dsp.core import capture_health
+    x = np.full(20_000, 0.05 + 0.1j, np.complex64)
+    x[::9] = 0.02 - 0.3j                                   # the peak: NEGATIVE Q
+    assert capture_health(x, 1e6)["adc_counts"] == pytest.approx(0.3 * 128, rel=1e-6)
+
+
+def test_channel_excess_is_in_band_over_annulus_power():
+    """channel_excess_db = 10*log10(mean in-band PSD / median PSD in the
+    1.5*bw/2 .. 0.35*fs annulus). Noise of density N everywhere plus a
+    signal of density 9N filling the channel reads 10*log10(10) = 10 dB --
+    and only the channel counts, at positive AND negative frequencies."""
+    from sdr_dsp.core import capture_health, design_lowpass, fir_apply_centered
+    rng = np.random.default_rng(6)
+    fs, bw, n = 1e6, 100e3, 1 << 17
+    wn = lambda s2: np.sqrt(s2 / 2) * (rng.standard_normal(n) + 1j * rng.standard_normal(n))  # noqa: E731
+    sig_ = fir_apply_centered(wn(9e-4), design_lowpass(fs, 60e3, num_taps=401))   # flat to 50 kHz
+    x = (wn(1e-4) + sig_).astype(np.complex64)
+    h = capture_health(x, fs, channel_bw_hz=bw)
+    assert h["channel_excess_db"] == pytest.approx(10.0, abs=0.4)

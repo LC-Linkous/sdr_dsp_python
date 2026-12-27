@@ -184,3 +184,180 @@ def _pad(iq: np.ndarray, pad_symbols: int, sps: int) -> np.ndarray:
         return iq
     z = np.zeros(n, dtype=np.complex64)
     return np.concatenate([z, iq, z])
+
+
+# --- the rest of the demods' inverses ----------------------------------------
+# Each mapping is the demod's documented convention, written out, so
+# demod(modulate(bits)) == bits exactly (tests/test_modulators.py).
+_GRAY3 = [(0, 0, 0), (0, 0, 1), (0, 1, 1), (0, 1, 0),
+          (1, 1, 0), (1, 1, 1), (1, 0, 1), (1, 0, 0)]
+_GRAY2_LEVEL = {(0, 0): -3, (0, 1): -1, (1, 1): 1, (1, 0): 3}
+_GRAY2_QUAD = {(0, 0): 0, (0, 1): 1, (1, 1): 2, (1, 0): 3}
+
+
+def _groups(bits: np.ndarray, k: int, name: str) -> np.ndarray:
+    if len(bits) % k:
+        raise ValueError(f"{name} needs a multiple of {k} bits, got {len(bits)}; "
+                         "pad with zeros yourself")
+    return bits.reshape(-1, k)
+
+
+def psk8_modulate(
+    bits: Any,
+    samples_per_symbol: int = 1,
+    pulse_shaping: bool = False,
+    beta: float = 0.35,
+    span_symbols: int = 8,
+    pad_symbols: int = 0,
+) -> np.ndarray:
+    """8-PSK: 3 Gray-coded bits per symbol, sector k at phase k*45 degrees.
+    Inverse of psk8_demod. len(bits) must be a multiple of 3.
+    Returns complex64, unit magnitude symbols."""
+    b = _bits("bits", bits)
+    positive_int("samples_per_symbol", samples_per_symbol)
+    lut = {v: i for i, v in enumerate(_GRAY3)}
+    sec = np.array([lut[(int(g[0]), int(g[1]), int(g[2]))]
+                    for g in _groups(b, 3, "psk8_modulate")])
+    pts = np.exp(1j * np.pi / 4 * sec).astype(np.complex64)
+    iq = _emit(pts, samples_per_symbol, pulse_shaping, beta, span_symbols)
+    return _pad(iq, pad_symbols, samples_per_symbol)
+
+
+def qam16_modulate(
+    bits: Any,
+    samples_per_symbol: int = 1,
+    pulse_shaping: bool = False,
+    beta: float = 0.35,
+    span_symbols: int = 8,
+    pad_symbols: int = 0,
+) -> np.ndarray:
+    """16-QAM: 4 bits per symbol, 2 Gray-coded bits per axis (I first) on
+    levels {-3, -1, +1, +3}, scaled to unit average power (/sqrt(10)).
+    Inverse of qam16_demod. len(bits) must be a multiple of 4."""
+    b = _bits("bits", bits)
+    positive_int("samples_per_symbol", samples_per_symbol)
+    g = _groups(b, 4, "qam16_modulate")
+    i = np.array([_GRAY2_LEVEL[(int(x[0]), int(x[1]))] for x in g])
+    q = np.array([_GRAY2_LEVEL[(int(x[2]), int(x[3]))] for x in g])
+    pts = ((i + 1j * q) / np.sqrt(10)).astype(np.complex64)
+    iq = _emit(pts, samples_per_symbol, pulse_shaping, beta, span_symbols)
+    return _pad(iq, pad_symbols, samples_per_symbol)
+
+
+def dbpsk_modulate(
+    bits: Any,
+    samples_per_symbol: int = 1,
+    pulse_shaping: bool = False,
+    beta: float = 0.35,
+    span_symbols: int = 8,
+    pad_symbols: int = 0,
+) -> np.ndarray:
+    """Differential BPSK: bit 1 flips the phase by pi, bit 0 keeps it.
+    A reference symbol (phase 0) goes first, so N bits give N + 1 symbols;
+    dbpsk_demod returns the N bits from them. Needs no carrier phase on
+    receive."""
+    b = _bits("bits", bits)
+    positive_int("samples_per_symbol", samples_per_symbol)
+    ph = np.pi * np.cumsum(np.r_[0, b.astype(np.int64)])
+    pts = np.exp(1j * ph).astype(np.complex64)
+    iq = _emit(pts, samples_per_symbol, pulse_shaping, beta, span_symbols)
+    return _pad(iq, pad_symbols, samples_per_symbol)
+
+
+def dqpsk_modulate(
+    bits: Any,
+    samples_per_symbol: int = 1,
+    pulse_shaping: bool = False,
+    beta: float = 0.35,
+    span_symbols: int = 8,
+    pad_symbols: int = 0,
+) -> np.ndarray:
+    """Differential QPSK: each Gray-coded bit pair is a phase STEP of
+    0 / +90 / 180 / -90 degrees (00, 01, 11, 10), dqpsk_demod's convention.
+    A reference symbol goes first (N bits -> N/2 + 1 symbols)."""
+    b = _bits("bits", bits)
+    positive_int("samples_per_symbol", samples_per_symbol)
+    steps = np.array([_GRAY2_QUAD[(int(x[0]), int(x[1]))]
+                      for x in _groups(b, 2, "dqpsk_modulate")], dtype=np.int64)
+    pts = np.exp(1j * np.pi / 2 * np.cumsum(np.r_[0, steps])).astype(np.complex64)
+    iq = _emit(pts, samples_per_symbol, pulse_shaping, beta, span_symbols)
+    return _pad(iq, pad_symbols, samples_per_symbol)
+
+
+def nask_modulate(
+    symbols: Any, samples_per_symbol: int, levels: Any = (0.0, 1 / 3, 2 / 3, 1.0),
+    pad_symbols: int = 0,
+) -> np.ndarray:
+    """M-ASK: symbol index k (0..M-1) -> amplitude levels[k]. Inverse of
+    nask_slice (pass the same levels). The default is 4 evenly spaced
+    levels from off to full scale."""
+    lv = np.atleast_1d(np.asarray(levels, dtype=np.float64))
+    if lv.ndim != 1 or len(lv) < 2:
+        raise ValueError(f"levels must be >= 2 amplitudes, got {levels!r}")
+    s = np.asarray(symbols)
+    if s.size and (not np.issubdtype(s.dtype, np.integer) or s.min() < 0 or s.max() >= len(lv)):
+        raise ValueError(f"symbols must be integers in 0..{len(lv) - 1}")
+    sps = positive_int("samples_per_symbol", samples_per_symbol)
+    iq = np.repeat(lv[s.astype(np.int64)], sps).astype(np.complex64)
+    return _pad(iq, pad_symbols, sps)
+
+
+def fsk_modulate_nlevel(
+    symbols: Any, sample_rate: float, samples_per_symbol: int, deviations_hz: Any,
+    pad_symbols: int = 0,
+) -> np.ndarray:
+    """M-FSK (continuous phase): symbol index k -> frequency deviations_hz[k].
+    Inverse of fsk_demod_nlevel with thresholds=deviations_hz. 4-FSK as in
+    DMR/P25 is deviations_hz=(-3d, -d, d, 3d)."""
+    positive("sample_rate", sample_rate)
+    dv = np.atleast_1d(np.asarray(deviations_hz, dtype=np.float64))
+    if dv.ndim != 1 or len(dv) < 2:
+        raise ValueError(f"deviations_hz must be >= 2 frequencies, got {deviations_hz!r}")
+    s = np.asarray(symbols)
+    if s.size and (not np.issubdtype(s.dtype, np.integer) or s.min() < 0 or s.max() >= len(dv)):
+        raise ValueError(f"symbols must be integers in 0..{len(dv) - 1}")
+    sps = positive_int("samples_per_symbol", samples_per_symbol)
+    f = np.repeat(dv[s.astype(np.int64)], sps)
+    iq = np.exp(2j * np.pi * np.cumsum(f) / float(sample_rate)).astype(np.complex64)
+    return _pad(iq, pad_symbols, sps)
+
+
+def gfsk_modulate(
+    bits: Any,
+    sample_rate: float,
+    samples_per_symbol: int,
+    deviation_hz: float,
+    bt: float = 0.5,
+    span_symbols: int = 4,
+    pad_symbols: int = 0,
+) -> np.ndarray:
+    """Gaussian FSK: the +/-1 bit stream is smoothed by a Gaussian pulse
+    before frequency modulation, which narrows the spectrum (Bluetooth:
+    BT 0.5, h 0.32; many ISM sensors and pagers similar). Bit 1 -> +dev.
+    bt: bandwidth-time product of the Gaussian (smaller = narrower spectrum,
+    more ISI). fsk_demod demodulates it (use channel_bw_hz and
+    smooth_samples, as for FSK)."""
+    from .shaping import gaussian_taps
+    b = _bits("bits", bits)
+    sps = positive_int("samples_per_symbol", samples_per_symbol)
+    positive("sample_rate", sample_rate)
+    positive("deviation_hz", deviation_hz)
+    nrz = np.repeat(np.where(b == 1, 1.0, -1.0), sps)
+    g = gaussian_taps(sps, bt, span_symbols)
+    # centred convolution: the pulse's delay removed, the length unchanged
+    sm = np.convolve(nrz, g, mode="full")[(len(g) - 1) // 2:][: len(nrz)]
+    phase = 2 * np.pi * deviation_hz * np.cumsum(sm) / float(sample_rate)
+    return _pad(np.exp(1j * phase).astype(np.complex64), pad_symbols, sps)
+
+
+def msk_modulate(
+    bits: Any, sample_rate: float, samples_per_symbol: int, pad_symbols: int = 0
+) -> np.ndarray:
+    """Minimum-shift keying: continuous-phase FSK with modulation index 0.5
+    (deviation = symbol_rate / 4), the narrowest orthogonal FSK, and
+    constant envelope. Equivalent to fsk_modulate with deviation_hz =
+    sample_rate / (4 * samples_per_symbol); GMSK is gfsk_modulate with that
+    deviation and bt=0.3 (GSM)."""
+    sps = positive_int("samples_per_symbol", samples_per_symbol)
+    positive("sample_rate", sample_rate)
+    return fsk_modulate(bits, sample_rate, sps, sample_rate / (4.0 * sps), pad_symbols)

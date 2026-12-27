@@ -227,3 +227,51 @@ def test_critically_sampled_output_unchanged_by_the_general_path():
     chans, rate, cf = channelize_bank(x, fs, N)
     assert chans.shape == (N, len(x) // N) and rate == fs / N
     assert np.argmax(np.mean(np.abs(chans), axis=1)) == int(np.argmin(np.abs(cf - 130e3)))
+
+
+# --- mutation audit 2026-12-24: the filter's width, the decimation policy and
+# --- the causal bank's gain/phase were not pinned by any test --------------
+def test_channelize_passband_and_adjacent_channel_rejection():
+    """channel_bw_hz is the full width: +/- bw/2 kept. 201-tap Hamming at
+    1 Msps: passband flat to ~bw/2 - 8 kHz, >50 dB down beyond bw/2 + 17 kHz."""
+    fs, off, bw, n = 1e6, 200e3, 50e3, 200_000
+    for delta, lo, hi in ((0.3 * bw, -0.1, 0.1),          # in band: flat
+                          (-0.3 * bw, -0.1, 0.1),
+                          (bw / 2 + 20e3, -200, -50),     # adjacent: rejected
+                          (-(bw / 2 + 20e3), -200, -50)):
+        ch, rate = channelize(_ctone(off + delta, fs, n), fs, off, bw)
+        lvl = 20 * np.log10(np.sqrt(np.mean(np.abs(ch[200:-200]) ** 2)))
+        assert lo <= lvl <= hi, (delta, lvl)
+
+
+def test_channelize_decimation_is_the_largest_keeping_2_5x_bandwidth():
+    fs = 2.4e6
+    for bw in (12.5e3, 25e3, 200e3, 900e3):
+        _, rate = channelize(np.zeros(4096, np.complex64), fs, 0.0, bw)
+        d = round(fs / rate)
+        assert rate >= 2.5 * bw * (1 - 1e-12)               # comfortably inside
+        assert d == 1 or fs / (d + 1) < 2.5 * bw            # and the largest such
+
+
+@pytest.mark.parametrize("decim", [8, 4, 2])   # 2: the per-frame phase is not +-1
+@pytest.mark.parametrize("k_ch", [1, 2, 5])
+def test_causal_bank_is_mix_causal_filter_decimate(decim, k_ch):
+    """compensate_delay=False, per the docstring's timing table: frame m is
+    referenced to input sample m*decim + N - 1, and row k is the input mixed
+    down by channel k's centre, causally filtered by the prototype and sampled
+    there -- up to the documented constant per-channel phase. Gain must match
+    (the ifft's *N and the oversampled bank's per-frame phase were unpinned)."""
+    from sdr_dsp.core import design_lowpass, fir_apply, frequency_shift
+    fs, N, L = 2e6, 8, 12
+    _, _, cf = channelize_bank(np.zeros(N * L * 4, dtype=np.complex64), fs, N)
+    x = _ctone(cf[k_ch] + 37e3, fs, 40_000) + 0.5 * _ctone(cf[k_ch] - 61e3, fs, 40_000)
+    chans, rate, _ = channelize_bank(x, fs, N, decim=decim, taps_per_channel=L,
+                                     compensate_delay=False)
+    assert rate == fs / decim
+    proto = design_lowpass(fs, fs / (2 * N), num_taps=N * L)
+    ref = fir_apply(frequency_shift(x, fs, -cf[k_ch]), proto)[N - 1::decim][: chans.shape[1]]
+    y = chans[k_ch][20:-20]
+    r = ref[20:-20]
+    ph = np.vdot(r, y) / np.vdot(r, r)                    # the constant phase
+    assert abs(abs(ph) - 1) < 1e-3, abs(ph)               # gain 1
+    assert np.max(np.abs(y - ph * r)) < 1e-3 * np.max(np.abs(r))

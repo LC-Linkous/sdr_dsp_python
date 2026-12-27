@@ -84,3 +84,31 @@ def test_find_bursts_min_len_is_inclusive():
     spans = find_bursts(env, threshold=0.5, min_len=5)
     assert [(int(a), int(b)) for a, b in spans] == [(10, 15)]
     assert len(find_bursts(env, threshold=0.5, min_len=4)) == 2
+
+
+# --- mutation audit 2026-12-24 ----------------------------------------------
+def test_find_bursts_spans_touching_the_record_edges():
+    """A capture often starts or ends mid-burst: spans run [start, stop) with
+    0 and len(iq) as the limits."""
+    x = np.zeros(1000, np.complex64)
+    x[:100] = 1.0
+    x[400:500] = 1.0
+    x[900:] = 1.0
+    assert find_bursts(x, threshold=0.5) == [(0, 100), (400, 500), (900, 1000)]
+    assert find_bursts(np.ones(50, np.complex64), threshold=0.5) == [(0, 50)]
+
+
+def test_find_bursts_single_sample_spans_at_the_edges():
+    x = np.zeros(100, np.complex64)
+    x[0] = x[50] = x[-1] = 1.0
+    assert find_bursts(x, threshold=0.5) == [(0, 1), (50, 51), (99, 100)]
+
+
+def test_find_bursts_automatic_threshold_is_halfway_floor_to_peak():
+    """threshold=None: floor (1st percentile) + (peak - floor)/2. Floor 0.2,
+    peak 1.0 -> 0.6: a plateau at 0.7 is a burst, one at 0.5 is not."""
+    env = np.full(2000, 0.2)
+    env[100:200] = 1.0
+    env[500:600] = 0.7
+    env[900:1000] = 0.5
+    assert find_bursts(env.astype(np.complex64)) == [(100, 200), (500, 600)]

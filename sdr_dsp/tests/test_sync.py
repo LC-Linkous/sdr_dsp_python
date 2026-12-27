@@ -403,3 +403,41 @@ def test_loop_diagnostics_to_csv(tmp_path):
     diag.to_csv(str(p))
     lines = p.read_text().splitlines()
     assert len(lines) == 4   # header + 3
+
+
+# --- mutation audit 2026-12-24: loop_bw / damping were never pinned to the
+# --- dynamics they promise; a loop 12 % wider, or beta 14 % off, passed ----
+def _rice_beta(bw, d=0.707):
+    th = bw / (d + 1 / (4 * d))
+    return 4 * th * th / (1 + 2 * d * th + th * th)
+
+
+@pytest.mark.parametrize("method", ["decision_directed", "costas"])
+@pytest.mark.parametrize("loop_bw", [0.01, 0.05])
+def test_carrier_loop_noise_bandwidth_is_loop_bw(method, loop_bw):
+    """White phase jitter of variance s2 comes through a loop of one-sided
+    noise bandwidth B_n with variance 2*B_n*s2, and loop_bw IS B_n*T
+    (the small-theta approximation drifts to +4.5 % at 0.05)."""
+    from sdr_dsp.core import carrier_recovery
+    rng = np.random.default_rng(1)
+    n = 400_000
+    s = 2.0 * rng.integers(0, 2, n) - 1
+    jit = rng.normal(0, 0.05, n)
+    _, d = carrier_recovery((s * np.exp(1j * jit)).astype(np.complex64), method=method,
+                            order=2, loop_bw=loop_bw, diagnostics=True)
+    gain = np.var(d.estimate[5000:]) / 0.05 ** 2
+    assert gain == pytest.approx(2 * loop_bw, rel=0.08), gain
+
+
+@pytest.mark.parametrize("loop_bw,ramp", [(0.01, 2e-6), (0.05, 2e-5)])
+def test_carrier_loop_ramp_error_is_the_type_2_theory(loop_bw, ramp):
+    """A frequency ramp of R rad/sample^2 leaves a standing phase error R/beta
+    in a type-2 loop (unit detector gain). Measured to 5 digits."""
+    from sdr_dsp.core import carrier_recovery
+    rng = np.random.default_rng(2)
+    n = 200_000
+    s = 2.0 * rng.integers(0, 2, n) - 1
+    x = (s * np.exp(1j * 0.5 * ramp * np.arange(n) ** 2)).astype(np.complex64)
+    _, d = carrier_recovery(x, method="decision_directed", order=2, loop_bw=loop_bw,
+                            diagnostics=True)
+    assert np.mean(d.error[-20_000:]) == pytest.approx(ramp / _rice_beta(loop_bw), rel=0.01)

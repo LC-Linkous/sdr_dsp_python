@@ -39,6 +39,16 @@ from .core import (
     rrc_taps, upsample, pulse_shape,
     matched_filter, detect_peak,
     carrier_recovery, symbol_sync, LoopDiagnostics,
+    design_bandstop, design_iir, iir_apply, iir_apply_zero_phase, notch,
+    frequency_response, FrequencyResponse, resample_fractional, cic_decimate, correct_iq_imbalance,
+    bit_error_rate, BERResult, ber_theory, squelch, SquelchResult,
+    manchester_encode, manchester_decode, ManchesterResult, differential_encode,
+    differential_decode,
+    hamming74_encode, hamming74_decode, FECResult, conv_encode, viterbi_decode,
+    lfsr_sequence, whiten, scramble, descramble, lms_equalize,
+    cma_equalize, EqualizerResult, pll, PLLResult, psk8_modulate,
+    qam16_modulate, dbpsk_modulate, dqpsk_modulate, nask_modulate, fsk_modulate_nlevel,
+    gfsk_modulate, msk_modulate, gaussian_taps,
 )
 from .sources import IQSource, ArraySource, FileSource
 
@@ -87,6 +97,15 @@ def __getattr__(name: str) -> Any:
 # because it is a class, not a module.
 __all__ = [
     "Pipeline",
+    "design_bandstop", "design_iir", "iir_apply", "iir_apply_zero_phase", "notch",
+    "frequency_response", "FrequencyResponse", "resample_fractional", "cic_decimate",
+    "correct_iq_imbalance", "bit_error_rate", "BERResult", "ber_theory", "squelch",
+    "SquelchResult", "manchester_encode", "manchester_decode", "ManchesterResult",
+    "differential_encode", "differential_decode", "hamming74_encode", "hamming74_decode",
+    "FECResult", "conv_encode", "viterbi_decode", "lfsr_sequence", "whiten", "scramble",
+    "descramble", "lms_equalize", "cma_equalize", "EqualizerResult", "pll", "PLLResult",
+    "psk8_modulate", "qam16_modulate", "dbpsk_modulate", "dqpsk_modulate", "nask_modulate",
+    "fsk_modulate_nlevel", "gfsk_modulate", "msk_modulate", "gaussian_taps",
     "IQSource", "ArraySource", "FileSource",
     "design_lowpass", "design_bandpass", "design_highpass",
     "fir_apply", "fir_apply_centered",

@@ -7,11 +7,15 @@ demod(modulate(x)) == x. Mirrors the structure of the demod package.
 
 from .analog import fm_modulate, am_modulate, ssb_modulate
 from .digital import (ook_modulate, fsk_modulate, bpsk_modulate,
-                      qpsk_modulate)
-from .shaping import rrc_taps, upsample, pulse_shape
+                      qpsk_modulate, psk8_modulate, qam16_modulate,
+                      dbpsk_modulate, dqpsk_modulate, nask_modulate,
+                      fsk_modulate_nlevel, gfsk_modulate, msk_modulate)
+from .shaping import rrc_taps, upsample, pulse_shape, gaussian_taps
 
 __all__ = [
     "fm_modulate", "am_modulate", "ssb_modulate",
     "ook_modulate", "fsk_modulate", "bpsk_modulate", "qpsk_modulate",
-    "rrc_taps", "upsample", "pulse_shape",
+    "psk8_modulate", "qam16_modulate", "dbpsk_modulate", "dqpsk_modulate",
+    "nask_modulate", "fsk_modulate_nlevel", "gfsk_modulate", "msk_modulate",
+    "rrc_taps", "upsample", "pulse_shape", "gaussian_taps",
 ]

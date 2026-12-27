@@ -335,3 +335,109 @@ def test_estimate_iq_imbalance_of_nothing_is_zero_without_warnings():
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         assert estimate_iq_imbalance(np.zeros(0, dtype=np.complex64)) == (0.0, 0.0)
+
+
+# --- the forward model's physics (mutation audit 2026-12-24: none of these
+# --- were pinned; a sign-flipped CFO or a cubed |x| passed every test) ----
+def test_phase_noise_increment_variance_is_two_pi_linewidth_over_fs():
+    """Wiener phase: per-sample increment variance 2*pi*linewidth/fs, which
+    gives a Lorentzian of that FWHM linewidth."""
+    fs, lw, n = 1e6, 200.0, 400_000
+    x = np.ones(n, np.complex64)
+    y = add_phase_noise(x, fs, lw, seed=3)
+    inc = np.diff(np.unwrap(np.angle(y).astype(np.float64)))
+    # sample variance of 4e5 Gaussians: relative spread ~0.2 %
+    assert np.var(inc) == pytest.approx(2 * np.pi * lw / fs, rel=0.02)
+    # zero-mean: phase noise adds no frequency offset. The mean of 4e5
+    # increments has std sqrt(var/n) = 0.035/632 = 5.6e-5 rad; 5 sigma:
+    assert abs(np.mean(inc)) < 3e-4
+
+
+def test_pa_model_is_the_documented_odd_order_polynomial():
+    """y = sum_k c_k * x * |x|^(2k): at amplitude A the AM/AM-AM/PM gain is
+    the constant sum_k c_k A^(2k) (docstring)."""
+    coeffs = [1.0, -0.1 + 0.02j, 0.01]
+    for a in (0.5, 1.0, 2.0):
+        x = (a * np.exp(1j * np.linspace(0, 6, 64))).astype(np.complex64)
+        y = add_pa_nonlinearity(x, coeffs)
+        want = coeffs[0] + coeffs[1] * a ** 2 + coeffs[2] * a ** 4
+        assert np.allclose(y / x, want, atol=1e-5), a
+    # memoryless and per-sample: a two-level signal gets each level's gain
+    x = np.r_[np.full(10, 0.5), np.full(10, 2.0)].astype(np.complex64)
+    g = add_pa_nonlinearity(x, coeffs) / x
+    assert np.allclose(g[:10], 0.975625 + 0.005j, atol=1e-5)
+    assert np.allclose(g[10:], 0.76 + 0.08j, atol=1e-5)
+
+
+def test_device_cfo_is_ppm_times_carrier_with_the_right_sign():
+    from sdr_dsp.core.channel_impairments import DeviceImpairments
+    fs, carrier = 1e6, 915e6
+    dev = DeviceImpairments(iq_gain_db=0.0, iq_phase_deg=0.0, pa_coeffs=(1.0,),
+                            phase_noise_hz=0.0, cfo_ppm=2.0)
+    x = np.ones(50_000, np.complex64)
+    y = apply_device_impairments(x, fs, dev, carrier)
+    slope = np.polyfit(np.arange(len(y)), np.unwrap(np.angle(y)), 1)[0]
+    assert slope * fs / (2 * np.pi) == pytest.approx(2e-6 * carrier, rel=1e-6)   # +1830 Hz
+
+
+def test_evm_stats_match_independent_estimators():
+    """Each feature against an outside formula: scipy.stats moments (biased,
+    Fisher excess kurtosis -- what _moment_* compute), numpy variance and
+    correlation, and the ref-RMS normalization. Exponential errors give
+    non-trivial skew (2) and excess kurtosis (6)."""
+    from scipy import stats
+    from sdr_dsp.core.features.evm import evm_stats, EVM_FEATURE_NAMES
+    rng = np.random.default_rng(8)
+    n = 200_000
+    ei = rng.exponential(0.1, n) - 0.1
+    eq = 0.5 * ei + rng.standard_normal(n) * 0.05
+    e = ei + 1j * eq
+    # a 16-QAM reference (amplitude varies; rms 3, not 2, so scale**2 != 2*scale)
+    lv = np.array([-3, -1, 1, 3])
+    ref = 3 / np.sqrt(10) * (lv[rng.integers(0, 4, n)] + 1j * lv[rng.integers(0, 4, n)])
+    rms = np.sqrt(np.mean(np.abs(ref) ** 2))
+    v = dict(zip(EVM_FEATURE_NAMES, evm_stats(e, ref_symbols=ref, normalize=True), strict=True))
+    assert v["evm_rms"] == pytest.approx(np.sqrt(np.mean(np.abs(e) ** 2)) / rms, rel=1e-9)
+    assert v["evm_mean_mag"] == pytest.approx(np.mean(np.abs(e)) / rms, rel=1e-9)
+    assert v["err_var_i"] == pytest.approx(np.var(ei) / rms ** 2, rel=1e-9)
+    assert v["err_var_q"] == pytest.approx(np.var(eq) / rms ** 2, rel=1e-9)
+    assert v["err_skew_i"] == pytest.approx(stats.skew(ei), rel=1e-9)
+    assert v["err_kurt_i"] == pytest.approx(stats.kurtosis(ei), rel=1e-9)
+    assert v["err_skew_i"] == pytest.approx(2.0, abs=0.1)         # exponential
+    assert v["err_kurt_i"] == pytest.approx(6.0, abs=0.6)
+    assert v["err_corr_iq"] == pytest.approx(np.corrcoef(ei, eq)[0, 1], rel=1e-9)
+
+
+def test_image_ratio_and_imbalance_estimate_are_exact_for_known_imbalance():
+    """For proper s and r = alpha*s + beta*conj(s): the image ratio is
+    2|alpha*beta| / (|alpha|^2 + |beta|^2), and estimate_iq_imbalance's fixed
+    point returns the gain and phase that produced it -- including the
+    phase-dominated case its docstring says the naive c/2 guess gets wrong."""
+    rng = np.random.default_rng(9)
+    n = 1_000_000
+    s = ((rng.standard_normal(n) + 1j * rng.standard_normal(n)) / np.sqrt(2)).astype(np.complex64)
+    for g_db, ph in ((3.0, 10.0), (0.2, 15.0), (-1.5, -6.0)):
+        g = 10 ** (g_db / 20)
+        alpha = (1 + g * np.exp(-1j * np.deg2rad(ph))) / 2
+        beta = (1 - g * np.exp(1j * np.deg2rad(ph))) / 2
+        r = add_iq_imbalance(s, g_db, ph)
+        want = 2 * abs(alpha * beta) / (abs(alpha) ** 2 + abs(beta) ** 2)
+        assert iq_image_ratio(r) == pytest.approx(want, abs=3e-3)   # E[s^2] floor ~1e-3
+        got_g, got_ph = estimate_iq_imbalance(r)
+        assert got_g == pytest.approx(g_db, abs=0.03), (g_db, ph)
+        assert got_ph == pytest.approx(ph, abs=0.2), (g_db, ph)
+
+
+def test_phase_noise_variance_against_a_varying_reference():
+    """err = angle(r * conj(ref)): the reference's own phase must cancel,
+    so a QPSK reference with Gaussian phase jitter of variance s2 reads s2."""
+    from sdr_dsp.core.features.impairments import estimate_phase_noise_variance
+    rng = np.random.default_rng(10)
+    n, s2 = 200_000, 0.01
+    ref = np.exp(1j * (np.pi / 4 + np.pi / 2 * rng.integers(0, 4, n)))
+    r = ref * np.exp(1j * rng.normal(0, np.sqrt(s2), n))
+    assert estimate_phase_noise_variance(r, reference=ref) == pytest.approx(s2, rel=0.02)
+    # no reference: the variance of the phase INCREMENTS -- a random walk of
+    # increment variance s2 (plus a constant CFO, which differencing removes)
+    walk = np.exp(1j * (np.cumsum(rng.normal(0, np.sqrt(s2), n)) + 0.3 * np.arange(n)))
+    assert estimate_phase_noise_variance(walk) == pytest.approx(s2, rel=0.02)

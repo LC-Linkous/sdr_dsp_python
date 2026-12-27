@@ -6,9 +6,27 @@ from typing import Any
 
 import numpy as np
 
+from ._levels import cluster_levels
 from .phase import instantaneous_frequency
 from .._validate import positive_int
 from .. import _validate as _v
+
+
+def _band_limit(iq: Any, sample_rate: float, channel_bw_hz: float | None) -> Any:
+    """Lowpass IQ to +/- channel_bw_hz/2 (group delay removed), or pass it
+    through untouched when channel_bw_hz is None."""
+    if channel_bw_hz is None:
+        return iq
+    from ..filters import design_lowpass, fir_apply_centered
+    bw = _v.positive("channel_bw_hz", channel_bw_hz)
+    if bw >= sample_rate:
+        return iq                           # nothing to remove
+    cut = bw / 2.0
+    # ~4 samples per period of the cutoff: enough skirt for the
+    # discriminator, short enough not to smear symbols
+    ntaps = int(min(1023, max(31, 4 * sample_rate / cut))) | 1
+    return fir_apply_centered(np.asarray(iq, dtype=np.complex64),
+                              design_lowpass(sample_rate, cut, num_taps=ntaps))
 
 
 def fsk_demod(
@@ -16,6 +34,7 @@ def fsk_demod(
     sample_rate: float,
     threshold_hz: float | str | None = 0.0,
     smooth_samples: int = 0,
+    channel_bw_hz: float | None = None,
 ) -> np.ndarray:
     """Demodulate 2-level frequency-shift keying. OUR code.
 
@@ -42,6 +61,14 @@ def fsk_demod(
         ~samples_per_symbol/2 is a good value). The raw per-sample frequency
         is noisy, and this is the difference between decoding and not at
         moderate SNR. Off by default -- the per-sample output stays exact.
+    channel_bw_hz: if given, lowpass the IQ to +/- channel_bw_hz/2 before
+        the discriminator. The discriminator sees all the noise in the
+        sample rate otherwise, and smoothing its output cannot undo that.
+        Use the signal's Carson bandwidth, 2*(deviation + symbol_rate/2).
+        Measured against noncoherent-FSK theory at 8 samples/symbol with
+        smooth_samples=8 (tests/test_ber_theory.py): about 6 dB worse
+        without the filter (BER 6e-3 at 14 dB Eb/N0, theory 2e-6), on theory
+        with it (BER 1.8e-4 at 12 dB, theory 1.8e-4).
 
     Returns a uint8 per-sample bit stream (length len(iq)-1); feed to the
     timing helpers (sample_symbols for hardware captures with unknown delay,
@@ -49,6 +76,7 @@ def fsk_demod(
     GFSK/MSK well enough for typical ISM-band sensors and pagers.
     """
     _v.positive("sample_rate", sample_rate)
+    iq = _band_limit(iq, sample_rate, channel_bw_hz)
     inst = instantaneous_frequency(iq, sample_rate=sample_rate)
     # clamp: np.convolve(mode="same") returns max(M, N) samples, so a window
     # longer than the signal would LENGTHEN the output
@@ -75,6 +103,7 @@ def fsk_demod_nlevel(
     n_levels: int = 4,
     thresholds: Any | None = None,
     smooth_samples: int = 0,
+    channel_bw_hz: float | None = None,
 ) -> np.ndarray:
     """Demodulate N-level FSK (4-FSK, etc.) and CPFSK. OUR code.
 
@@ -85,22 +114,26 @@ def fsk_demod_nlevel(
     frequency.
 
     thresholds: explicit frequency band centers (Hz); when given they define
-        the level count and n_levels is ignored. If None, n_levels centers are
-        spread uniformly across the observed frequency range -- fine for a
-        clean capture; pass measured centers for real signals.
+        the level count and n_levels is ignored. If None, the centers are
+        the means of n_levels clusters of the instantaneous frequency (1-D
+        k-means), so noise excursions do not stretch them as an evenly
+        spread range would.
     smooth_samples: if > 1, moving-average the instantaneous frequency over
         this many samples before slicing -- the same cheap matched-filter
         stand-in fsk_demod offers for the 2-level case, and it matters MORE
         here: N-level slicing packs the decision bands closer together, so the
         per-sample discriminator noise that a 2-level sign test shrugs off
         will scatter symbols across adjacent bands. ~samples_per_symbol/2 is a
-        good value. When None thresholds are used, the percentile band centers
-        are computed from the SMOOTHED frequency too, so the bands match what
+        good value. When None thresholds are used, the band centers are
+        computed from the SMOOTHED frequency too, so the bands match what
         is being sliced. Off by default -- the per-sample output stays exact.
+    channel_bw_hz: lowpass the IQ to +/- channel_bw_hz/2 first, as in
+        fsk_demod (Carson: 2*(max deviation + symbol_rate/2)).
 
     Returns per-sample symbol indices 0..n_levels-1.
     """
     _v.positive("sample_rate", sample_rate)
+    iq = _band_limit(iq, sample_rate, channel_bw_hz)
     inst = instantaneous_frequency(iq, sample_rate=sample_rate)
     if len(inst) == 0:
         return np.zeros(0, dtype=np.uint8)
@@ -111,8 +144,7 @@ def fsk_demod_nlevel(
         inst = np.convolve(inst, np.ones(k) / k, mode="same")
     if thresholds is None:
         n_levels = positive_int("n_levels", n_levels, minimum=2)
-        lo, hi = float(np.percentile(inst, 2)), float(np.percentile(inst, 98))
-        centers = np.linspace(lo, hi, n_levels)
+        centers = cluster_levels(inst, n_levels)
     else:
         # explicit centers DEFINE the level count; n_levels is not consulted
         centers = np.atleast_1d(np.asarray(thresholds, dtype=np.float64))

@@ -30,8 +30,11 @@ from typing import Any
 import numpy as np
 from ._validate import bits as _bits, byteslike, positive_int
 
-# default sync word: a 16-bit pattern with good autocorrelation (low side-lobes)
-# so the correlator finds it cleanly. This is a Barker-like / well-known marker.
+# default sync word: 0xE589, a 16-bit pattern with low autocorrelation
+# side-lobes (peak 16, largest side-lobe 5 in +/-1 form) so the correlator
+# finds it cleanly. It is part of the frame FORMAT: changing it makes frames
+# built by an earlier version (or another station) unfindable, so it is
+# pinned by tests/test_framing.py.
 DEFAULT_SYNC = np.array(
     [1, 1, 1, 0, 0, 1, 0, 1, 1, 0, 0, 0, 1, 0, 0, 1], dtype=np.uint8)
 DEFAULT_PREAMBLE_BITS = 32

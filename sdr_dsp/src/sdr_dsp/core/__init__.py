@@ -84,7 +84,31 @@ from .demod import (fm_demod, am_demod, dsb_sc_demod, cw_decode,
                     instantaneous_phase, instantaneous_frequency,
                     fsk_demod, ssb_demod, bpsk_demod)
 
+from .filters import (design_bandstop, design_iir, iir_apply, iir_apply_zero_phase, notch,
+                      frequency_response, FrequencyResponse)
+from .resample import (resample_fractional, cic_decimate)
+from .iq_correction import (correct_iq_imbalance)
+from .ber import (bit_error_rate, BERResult, ber_theory)
+from .squelch import (squelch, SquelchResult)
+from .coding import (manchester_encode, manchester_decode, ManchesterResult, differential_encode,
+                     differential_decode, hamming74_encode, hamming74_decode, FECResult,
+                     conv_encode, viterbi_decode, lfsr_sequence, whiten, scramble, descramble)
+from .equalize import (lms_equalize, cma_equalize, EqualizerResult)
+from .sync import (pll, PLLResult)
+from .modulate import (psk8_modulate, qam16_modulate, dbpsk_modulate, dqpsk_modulate,
+                       nask_modulate, fsk_modulate_nlevel, gfsk_modulate, msk_modulate,
+                       gaussian_taps)
+
 __all__ = [
+    "design_bandstop", "design_iir", "iir_apply", "iir_apply_zero_phase", "notch",
+    "frequency_response", "FrequencyResponse", "resample_fractional", "cic_decimate",
+    "correct_iq_imbalance", "bit_error_rate", "BERResult", "ber_theory", "squelch",
+    "SquelchResult", "manchester_encode", "manchester_decode", "ManchesterResult",
+    "differential_encode", "differential_decode", "hamming74_encode", "hamming74_decode",
+    "FECResult", "conv_encode", "viterbi_decode", "lfsr_sequence", "whiten", "scramble",
+    "descramble", "lms_equalize", "cma_equalize", "EqualizerResult", "pll", "PLLResult",
+    "psk8_modulate", "qam16_modulate", "dbpsk_modulate", "dqpsk_modulate", "nask_modulate",
+    "fsk_modulate_nlevel", "gfsk_modulate", "msk_modulate", "gaussian_taps",
     "design_lowpass", "design_bandpass", "design_highpass",
     "fir_apply", "fir_apply_centered",
     "to_db", "from_db", "normalize", "DB_EPSILON",

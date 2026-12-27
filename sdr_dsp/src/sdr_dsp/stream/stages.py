@@ -43,6 +43,7 @@ from ..core.spectral import psd
 
 __all__ = [
     "StreamingFIR",
+    "StreamingIIR",
     "StreamingDecimator",
     "StreamingMixer",
     "StreamingFMDemod",
@@ -105,6 +106,35 @@ class StreamingFIR:
         out = fir_apply(np.concatenate([self._tail, block]), self.taps)[m:]
         self._tail = _roll_tail(self._tail, block)
         return out
+
+
+class StreamingIIR:
+    """``iir_apply`` with the second-order sections' state carried across
+    blocks. Output for a stream of blocks is identical to ``iir_apply`` on
+    the concatenated stream (both start from rest)."""
+
+    def __init__(self, sos: np.ndarray) -> None:
+        from ..core.filters import _sos
+        self.sos = _sos(sos)
+        self._zi: np.ndarray | None = None
+
+    def reset(self) -> None:
+        """Forget the filter state, e.g. after a retune."""
+        self._zi = None
+
+    def __call__(self, block: np.ndarray) -> np.ndarray:
+        from scipy.signal import sosfilt
+        block = np.asarray(block)
+        cplx = np.iscomplexobj(block)
+        x = block.astype(np.complex128 if cplx else np.float64)
+        if self._zi is None:
+            self._zi = np.zeros((self.sos.shape[0], 2), dtype=x.dtype)
+        elif cplx and not np.iscomplexobj(self._zi):
+            self._zi = self._zi.astype(np.complex128)
+        if x.size == 0:
+            return x.astype(np.complex64 if cplx else np.float64)
+        y, self._zi = sosfilt(self.sos, x, zi=self._zi)
+        return y.astype(np.complex64) if cplx else y
 
 
 class StreamingDecimator:

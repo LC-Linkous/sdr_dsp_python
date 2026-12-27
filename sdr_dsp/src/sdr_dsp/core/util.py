@@ -24,8 +24,13 @@ def to_db(x: Any, *, power: bool = True, epsilon: float = DB_EPSILON) -> np.ndar
     power=True  : x is a power quantity      -> 10*log10(x)
     power=False : x is an amplitude/voltage  -> 20*log10(x)
     epsilon floors the input so zeros don't produce -inf.
+    Negative and complex values are taken by magnitude (|x|): pass an FFT
+    bin or a complex sample straight in. (Until 2026-12-24 a complex input
+    was cast to float first, which silently dropped its imaginary part:
+    to_db(0.5j) read -200 dB.)
     """
-    x = np.asarray(x, dtype=np.float64)
+    x = np.abs(np.asarray(x))
+    x = x.astype(np.float64)
     factor = 10.0 if power else 20.0
     return factor * np.log10(np.abs(x) + epsilon)
 

@@ -89,3 +89,22 @@ def pulse_shape(symbols: Any, sps: int, span_symbols: int = 8, beta: float = 0.3
     start = (len(taps) - 1) // 2
     shaped = np.convolve(up, taps, mode="full")[start:start + len(up)]
     return shaped.astype(np.complex64)
+
+
+def gaussian_taps(sps: int, bt: float = 0.5, span_symbols: int = 4) -> np.ndarray:
+    """Gaussian pulse-shaping filter for GFSK/GMSK, unit DC gain.
+
+    bt: the 3 dB bandwidth times the symbol period (GSM 0.3, Bluetooth 0.5).
+    The taps sum to 1, so a long run of equal bits reaches the full
+    deviation. Odd length, centred.
+    """
+    sps = int(sps)
+    if sps < 1:
+        raise ValueError(f"sps must be >= 1, got {sps}")
+    if not bt > 0:
+        raise ValueError(f"bt must be > 0, got {bt}")
+    n = sps * int(span_symbols) + 1
+    t = (np.arange(n) - (n - 1) / 2) / sps                     # in symbols
+    sigma = np.sqrt(np.log(2)) / (2 * np.pi * bt)
+    g = np.exp(-t ** 2 / (2 * sigma ** 2))
+    return (g / g.sum()).astype(np.float64)

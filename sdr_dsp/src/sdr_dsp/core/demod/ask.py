@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 import numpy as np
+from ._levels import cluster_levels
 from .._validate import numeric as _numeric, positive_int
 
 
@@ -20,15 +21,20 @@ def ook_envelope(iq: Any) -> np.ndarray:
 def ook_slice(envelope: Any, threshold: float | None = None) -> np.ndarray:
     """Threshold an OOK envelope into a 0/1 stream. OUR code.
 
-    threshold: level above which a sample is '1'. If None, uses the midpoint
-    between the envelope's min and max (a simple, robust default for a clean
-    capture). Returns a uint8 array of 0/1.
+    threshold: level above which a sample is '1'. If None, the midpoint
+    between the means of the 'off' and 'on' clusters (2-level k-means on
+    the envelope). Earlier versions used the midpoint of the envelope's min
+    and max, which noise peaks drag upward: 4-6 dB worse than theory.
+    The automatic threshold assumes both levels occur in the input; on a
+    record that is all 'off' (noise only) it splits the noise in two, so
+    gate with find_bursts first, or pass threshold. Returns a uint8 array
+    of 0/1.
     """
     env = np.asarray(envelope, dtype=np.float64)
     if env.size == 0:
         return np.zeros(0, dtype=np.uint8)
     if threshold is None:
-        threshold = (env.min() + env.max()) / 2.0
+        threshold = float(np.mean(cluster_levels(env, 2)))
     return (env > threshold).astype(np.uint8)
 
 
@@ -41,19 +47,17 @@ def nask_slice(envelope: Any, n_levels: int = 4, levels: Any | None = None) -> n
     per-sample symbol index in 0..n_levels-1.
 
     levels: explicit amplitude centers; when given, they define the level
-    count and n_levels is ignored. If None, n_levels centers are
-    spread uniformly from the envelope's min to its max -- a reasonable default
-    for a clean capture, but YOU can pass measured levels for real signals where
-    the spacing isn't uniform.
+    count and n_levels is ignored. If None, the centers are the means of
+    n_levels clusters of the envelope (1-D k-means), so they follow the
+    real levels, uniform or not, and noise peaks do not stretch them.
+    Earlier versions spread them evenly from min to max.
     """
     env = np.asarray(envelope, dtype=np.float64)
     if len(env) == 0:
         return np.zeros(0, dtype=np.uint8)
     if levels is None:
         n_levels = positive_int("n_levels", n_levels, minimum=2)
-        lo, hi = float(env.min()), float(env.max())
-        # N centers evenly spaced; assign each sample to the nearest center
-        centers = np.linspace(lo, hi, n_levels)
+        centers = cluster_levels(env, n_levels)
     else:
         # explicit levels DEFINE the level count; n_levels is not consulted
         centers = np.atleast_1d(np.asarray(levels, dtype=np.float64))

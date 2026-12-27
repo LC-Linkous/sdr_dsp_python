@@ -165,3 +165,23 @@ def test_corrupt_payload_is_flagged_not_dropped():
     assert len(found) == 1
     assert not found[0]["crc_ok"]
     assert found[0]["payload"] != b"CQ DE SDR"
+
+
+# --- mutation audit 2026-12-24 ----------------------------------------------
+def test_apply_channel_applies_phase_alone_and_scale_alone():
+    sig = np.ones(16, np.complex64)
+    assert np.allclose(apply_channel(sig, phase=np.pi / 2), 1j)
+    assert np.allclose(apply_channel(sig, phase=1.0), np.exp(1j))
+    assert np.allclose(apply_channel(sig, scale=0.5), 0.5)
+    assert np.allclose(apply_channel(sig, scale=2.0), 2.0)
+
+
+def test_add_noise_snr_is_relative_to_mean_power_of_any_signal():
+    """SNR is measured against the signal's MEAN power, whatever its
+    envelope: a two-level signal (power 0.01 and 1) at 10 dB SNR gets noise
+    of power mean/10."""
+    rng = np.random.default_rng(11)
+    sig = np.where(rng.random(400_000) < 0.5, 0.1, 1.0).astype(np.complex64)
+    out = add_noise(sig, 10.0, rng=np.random.default_rng(12))
+    p_sig = np.mean(np.abs(sig) ** 2)
+    assert np.mean(np.abs(out - sig) ** 2) == pytest.approx(p_sig / 10, rel=0.01)
