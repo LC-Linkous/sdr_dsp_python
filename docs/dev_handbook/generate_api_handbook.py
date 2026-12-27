@@ -32,8 +32,8 @@ MODULES = [
     ("sdr_dsp.core.modulate", "core.modulate — modulators",
      "Inverse of demod: bits/symbols -> IQ."),
     ("sdr_dsp.core.features", "core.features — fingerprint extractors",
-     "Device-impairment estimators and the EVM/fingerprint feature vector "
-     "(also flattened into core; listed here as the unit they form)."),
+     ("Device-impairment estimators and the EVM/fingerprint feature vector "
+     "(also flattened into core; listed here as the unit they form).")),
     ("sdr_dsp.sources", "sources — receive seam", "IQSource protocol and concrete sources."),
     ("sdr_dsp.sinks", "sinks — output & transmit seam", "TXSink protocol, file and plot sinks."),
     ("sdr_dsp.io", "io — file formats", "SigMF load/save, annotations, metadata."),

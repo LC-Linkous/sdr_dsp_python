@@ -6,7 +6,7 @@ modulators and demods sit on either side.
 * Line codes -- ``manchester_encode`` / ``manchester_decode``: guarantees a
   transition every bit, so a receiver can recover the clock and a DC-blocked
   path loses nothing. Some 433 MHz sensors use it; many cheap remotes use
-  pulse-width coding instead, which is decoded from pulse lengths.  
+  pulse-width coding instead, which is decoded from pulse lengths.
 * Differential coding -- ``differential_encode`` / ``differential_decode``:
   information in the CHANGE between bits, so an inverted stream (a BPSK
   carrier loop locked 180 degrees off) decodes the same.
