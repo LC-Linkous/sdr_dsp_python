@@ -24,18 +24,29 @@ What is in it:
 - **Receive.** FM demodulation with carrier-offset estimation and correction,
   de-emphasis, and a pilot-locked stereo decoder; AM, DSB-SC, SSB and CW;
   OOK/ASK; 2-FSK and N-level FSK; BPSK, DBPSK, QPSK, DQPSK and 8-PSK;
-  16-QAM; DSSS despreading and FHSS hop detection.
-- **Transmit.** The matching modulators with root-raised-cosine pulse
-  shaping, a `TXSink` protocol for device adapters, and a `LoopbackSink` for
-  closed-loop software tests.
-- **Core DSP.** FIR design and application, polyphase resampling,
-  channelization (single channel and filter bank), mixing, PSD and
-  spectrogram, AGC, carrier and symbol-timing recovery, burst detection,
-  matched filtering, power/SNR/occupied-bandwidth/CFO measurement, capture
-  health checks, calibration, a channel simulator with device impairments,
-  and impairment feature extraction.
+  16-QAM; DSSS despreading and FHSS hop detection. Every digital demod is
+  tested against its closed-form AWGN bit error rate (`docs/MODULATIONS.md`,
+  "Measured against theory").
+- **Transmit.** A modulator for every digital demod (OOK, M-ASK, 2-FSK,
+  M-FSK, GFSK, MSK, BPSK, DBPSK, QPSK, DQPSK, 8-PSK, 16-QAM) with
+  root-raised-cosine or Gaussian pulse shaping, a `TXSink` protocol for
+  device adapters, and a `LoopbackSink` for closed-loop software tests.
+- **Core DSP.** FIR design (lowpass, highpass, bandpass, bandstop) and
+  application; IIR design (Butterworth, Chebyshev I/II, elliptic, Bessel) as
+  second-order sections, causal and zero-phase; a complex single-frequency
+  `notch`; `frequency_response`; polyphase, arbitrary-ratio (Farrow) and CIC
+  resampling; channelization (single channel and filter bank); mixing; PSD
+  (mean, peak-hold, min and median) and spectrogram; AGC; squelch; carrier
+  and symbol-timing recovery and a PLL; LMS and CMA equalizers; I/Q
+  imbalance correction; burst detection; matched filtering;
+  power/SNR/occupied-bandwidth/CFO measurement; bit error rate measurement
+  and theory curves; capture health checks; calibration; a channel simulator
+  with device impairments; and impairment feature extraction.
+- **Coding.** Manchester and differential coding, Hamming(7,4), the K=7
+  rate-1/2 convolutional code with hard- and soft-decision Viterbi, LFSR
+  sequences, whitening and self-synchronizing scrambling.
 - **Streaming.** `Pipeline`, plus block-wise stages (`StreamingFIR`,
-  `StreamingDecimator`, `StreamingMixer`, `StreamingFMDemod`,
+  `StreamingIIR`, `StreamingDecimator`, `StreamingMixer`, `StreamingFMDemod`,
   `StreamingResampler`, `StreamingDeemphasis`, `StreamingPSD`, `AGC`) whose
   output matches the whole-record functions.
 - **Link layer.** Framing with a sync word and CRC-16, and a windowed ARQ
@@ -52,7 +63,7 @@ What is in it:
 
 Requirements: Python 3.11 or later, numpy 1.26 or later, scipy 1.11 or
 later. The package is fully type-annotated and ships `py.typed`. The HackRF
-examples need hackrfpy 1.2.0 or later.
+examples need hackrfpy 1.3.1 or later.
 
 Conventions worth knowing before you start:
 
@@ -74,3 +85,6 @@ Conventions worth knowing before you start:
   returning a plausible wrong answer.
 - The symbol-domain demodulators (PSK, QAM) return `DemodResult(bits, soft)`;
   pass `result.bits` to `find_frames`.
+- Give `fsk_demod` / `fsk_demod_nlevel` the signal's bandwidth
+  (`channel_bw_hz`, Carson's rule): without it the discriminator sees the
+  noise of the whole sample rate and is ~6 dB worse.
