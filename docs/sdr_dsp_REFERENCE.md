@@ -691,14 +691,13 @@ latency bounds.
 
 ## 12. What needs real hardware to validate
 
-Most of the list below is proven in software but **unproven on a radio** — the
-bench checklist. The exception, as of September 2026, is the **FM receive
-chain**, which is now validated against real ear-verified captures (see §14 and
-the LOG): capture → channel filter → FM demod → audio is confirmed on-air, and
-the capture-quality metrics (`capture_health`, the 19 kHz pilot check) are
-calibrated against real captures, not just synthesis. The **transmit path**
-passed its first on-air checks in December 2026 (below). The digital demods
-and everything protocol-level remain software-only.
+The bench checklist: what has been confirmed on a radio, and what is still
+proven in software only. Confirmed on air: the **FM receive chain** (since
+September 2026; ear-verified captures, §14 and the LOG), with
+`capture_health` and the 19 kHz pilot check calibrated against real
+captures; the **transmit path** and **GFSK receive** (December 2026, below).
+The coherent demods (PSK/QAM), spread spectrum and everything protocol-level
+remain software-only.
 
 **Transmit path:**
 - [x] The `transmit()` device call in `HackRFSink` (through hackrfpy, behind
@@ -724,6 +723,14 @@ and everything protocol-level remain software-only.
 **Receive path:**
 - [x] **FM** against real off-air captures — done (ear-verified, pilot-checked;
   §14). The other demodulators remain to be run on real captures.
+- [x] **GFSK** against real transmitters (2026-12-27): `examples/ble_receiver.py`
+  decoded BLE advertisements from an ESP32 iBeacon (33 of 33 packets with a
+  good CRC, +8.1 kHz offset) and a phone, with `fsk_demod` and
+  `sample_symbols` doing the work.
+- [x] **Narrowband FM** (NOAA Weather Radio, `examples/noaa_weather_radio.py`):
+  the chain locked to a real station 130 Hz off frequency. The test spot was
+  weak (7.5 dB above the noise), so the audio was mostly static; a stronger
+  signal and the station's weekly SAME test are still to be recorded.
 - [ ] Every *other* demodulator against a real off-air capture, not just
   synthetic IQ. Each has a verified synthetic path; discrepancies isolate to
   signal/params.

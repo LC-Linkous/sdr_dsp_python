@@ -16,12 +16,18 @@ measured, why a design went the way it did) is in `docs/LOG.md`.
 First public release, and the first on PyPI (`pip install sdr-dsp`). Earlier
 version numbers were development checkpoints and were never published.
 
-**Status.** The API is stable (see above). FM reception is validated against real over-the-air
-captures. Every other scheme is verified against synthetic signals and the
-channel simulator only. The transmit path is verified on air with a HackRF
-One: a Morse ID (MCW on 2 m FM) heard on a handheld, and a BLE advertisement
-(GFSK, CRC-24) decoded by a phone. The library's own framing and the link
-protocol are tested in loopback; they have not been run over a real channel.
+**Status.** The API is stable (see above), and transmit and receive are both
+validated over the air with a HackRF One:
+- receive: broadcast FM and NOAA Weather Radio (narrowband FM), and BLE
+  advertisements (GFSK) from an ESP32 and a phone, every packet passing its
+  CRC-24;
+- transmit: a Morse ID (MCW on 2 m FM) heard on a handheld, and a BLE
+  advertisement decoded by a phone.
+
+Every digital demodulator is also held to its theoretical bit error rate.
+Still checked in software only: the coherent schemes (PSK, QAM) and spread
+spectrum over a real channel, and the library's own framing and link
+protocol between two radios.
 See `docs/MODULATIONS.md` for what "supported" means per scheme.
 
 What is in it:

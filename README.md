@@ -304,15 +304,20 @@ See [`sdr_dsp/sample_data/README.md`](sdr_dsp/sample_data/README.md).
 
 The receive path is complete and tested in software: filtering, resampling,
 spectral analysis, measurement, and demodulators from analog (FM/AM/SSB/CW)
-through coherent digital (PSK/QAM) and spread spectrum (DSSS/FHSS). FM is the
-only scheme validated on a real over-the-air capture. The digital schemes are
-validated in software: each is held to its theoretical bit error rate, and the
-full receive chain is tested through the channel simulator. The transmit path
-is verified on air with a HackRF One: `examples/cw_beacon.py` (a Morse ID,
-heard on an FM handheld) and `examples/ble_beacon.py` (a BLE advertisement a
-phone decodes, CRC and all). The ARQ link protocol closes the loop in
-loopback, but the wired one-way bench tests that would characterize fractional
-delay, drift, and gain staging have not been run yet.
+through coherent digital (PSK/QAM) and spread spectrum (DSSS/FHSS). Every
+digital demodulator is held to its theoretical bit error rate, and the full
+receive chain is tested through the channel simulator.
+
+Transmit and receive are both validated over the air with a HackRF One:
+- **Receive:** broadcast FM, NOAA Weather Radio (narrowband FM), and BLE
+  advertisements (GFSK) from an ESP32 and a phone, decoded with every packet
+  passing its CRC (`examples/ble_receiver.py`).
+- **Transmit:** a Morse ID heard on an FM handheld (`examples/cw_beacon.py`)
+  and a BLE advertisement a phone decodes (`examples/ble_beacon.py`).
+
+Still checked in software only: PSK, QAM and spread spectrum over a real
+channel, and the ARQ link protocol between two radios (the wired bench tests
+for fractional delay, drift and absolute gain staging need a second radio).
 
 > [!NOTE]
 > AI is being used to summarize the codebase and development notes into these

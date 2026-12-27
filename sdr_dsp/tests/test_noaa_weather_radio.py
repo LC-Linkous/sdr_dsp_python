@@ -112,3 +112,15 @@ def test_main_rejects_a_capture_at_the_wrong_tuning(tmp_path):
     save_iq(cap, np.zeros(1000, np.complex64), 2e6, center_freq=100e6)
     with pytest.raises(SystemExit):
         wx.main(["--file", str(cap)])
+
+
+def test_main_warns_about_a_barely_used_adc_and_weak_channels(tmp_path, capsys):
+    cap = tmp_path / "quiet.iq"
+    rng = np.random.default_rng(9)
+    n = wx.SAMPLE_RATE // 2
+    quiet = 0.02 * (rng.standard_normal(n) + 1j * rng.standard_normal(n))   # ~5 counts peak
+    save_iq(cap, quiet.astype(np.complex64), wx.SAMPLE_RATE, center_freq=wx.CENTER_HZ)
+    assert wx.main(["--file", str(cap), "--seconds", "0.2", "--out", str(tmp_path / "q")]) == 0
+    out = capsys.readouterr().out
+    assert "the ADC is barely used" in out
+    assert "FM needs about 10-12 dB" in out

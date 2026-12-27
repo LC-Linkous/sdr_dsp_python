@@ -100,3 +100,52 @@ def test_main_rejects_a_capture_at_the_wrong_tuning(tmp_path):
     save_iq(cap, np.zeros(1000, np.complex64), 4e6, center_freq=2402e6)
     with pytest.raises(SystemExit):
         rx.main(["--file", str(cap)])
+
+
+# the manufacturer data of a real ESP32 iBeacon, captured 2026-12-27
+ESP32_IBEACON = bytes.fromhex("4c000215f0b0f0b000004000800000000000000100010001c5")
+
+
+@pytest.mark.parametrize("fields, text", [
+    ({0x09: b"ESP32-KY4ZR", 0xFF: ESP32_IBEACON}, "ESP32-KY4ZR"),       # a name wins
+    ({0x08: b"ESP"}, "ESP"),                                            # short name
+    ({0xFF: ESP32_IBEACON},
+     "iBeacon f0b0f0b0-0000-4000-8000-000000000001 major 1 minor 1"),
+    ({0xFF: bytes.fromhex("e5021122")}, "manufacturer data, company 0x02E5"),
+    ({0x16: bytes.fromhex("f3fe4a17")}, "service data, UUID 0xFEF3"),
+    ({0x03: bytes.fromhex("aafe")}, "service UUID 0xFEAA"),
+    ({}, ""),
+])
+def test_describe_names_the_payload(fields, text):
+    assert rx.describe(fields) == text
+
+
+def test_main_explains_an_empty_name_filter_and_describes_nameless_devices(tmp_path, capsys):
+    iq = np.zeros(int(0.02 * FS), np.complex64)
+    rng = np.random.default_rng(7)
+    iq += 0.004 * (rng.standard_normal(iq.size) + 1j * rng.standard_normal(iq.size))
+    pdu = bytes([0x46, 6 + 2 + len(ESP32_IBEACON)]) + ESP[::-1] + \
+        bytes([len(ESP32_IBEACON) + 1, 0xFF]) + ESP32_IBEACON      # ADV_SCAN_IND, iBeacon
+    burst = _packet_iq(pdu, cfo_hz=8e3)
+    iq[2000:2000 + burst.size] += burst
+    n = np.arange(iq.size)
+    iq = (iq * np.exp(-2j * np.pi * rx.DEFAULT_LO_OFFSET_HZ * n / FS)).astype(np.complex64)
+    cap = tmp_path / "ibeacon.iq"
+    save_iq(cap, iq, FS, center_freq=2403e6)
+    assert rx.main(["--file", str(cap)]) == 0
+    out = capsys.readouterr().out
+    assert "ADV_SCAN_IND" in out and "iBeacon f0b0f0b0-0000-4000-8000-000000000001" in out
+    assert rx.main(["--file", str(cap), "--name", "ESP32"]) == 0
+    assert "no device matches 'ESP32'; 1 other(s) were heard" in capsys.readouterr().out
+    assert rx.main(["--file", str(cap), "--name", "ibeacon"]) == 0
+    assert "major 1 minor 1" in capsys.readouterr().out
+    assert "barely used" not in out             # a 0.5-amplitude burst is ~64 counts
+
+
+def test_main_warns_when_the_adc_is_barely_used(tmp_path, capsys):
+    cap = tmp_path / "quiet.iq"
+    rng = np.random.default_rng(8)
+    quiet = 0.01 * (rng.standard_normal(FS // 50) + 1j * rng.standard_normal(FS // 50))
+    save_iq(cap, quiet.astype(np.complex64), FS, center_freq=2403e6)
+    assert rx.main(["--file", str(cap)]) == 0
+    assert "the ADC is barely used" in capsys.readouterr().out

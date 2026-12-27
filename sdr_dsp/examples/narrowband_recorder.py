@@ -81,6 +81,9 @@ def main(argv=None):
     h = capture_health(snap, SAMPLE_RATE)
     print(f"[*] ADC peak {h['adc_counts']:.0f} of 128 counts ({h['verdict']}); "
           f"LO at {center / 1e6:.4f} MHz")
+    if h["adc_counts"] < 20:
+        print(f"[!] the ADC is barely used ({h['adc_counts']:.0f} of 128 counts): "
+              "raise --lna / --vga, or add --amp")
     if h["adc_counts"] >= 127:
         print("[!] the ADC is clipping: lower --lna / --vga, or drop --amp")
 

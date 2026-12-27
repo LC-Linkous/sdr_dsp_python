@@ -4,10 +4,59 @@ the structure of the codebase. There's been a lot of improved modularity to even
 expand to one or two other SDRs on my benchtop, but that means this codebase is now much
 harder to read than the original version that was posted to GitHub. The following log has 
 been implemented to track major updates and fixes. It's not complete because this is currently
-pre-release (there is no Version 1 yet) and heavily under development. There's also features 
-that have hooks, but have not been implemented yet. 
+under development. There's also features that have hooks, but have not been implemented yet. 
 
 
+
+## 2026-12-27 — Receive on real signals: an ESP32 iBeacon and NOAA Weather Radio
+
+**BLE** (`ble_receiver.py`, 5 s on channel 37, HackRF at LNA 24 / VGA 20,
+ADC peak 47 counts):
+- 37 packets, all 37 with a good CRC-24.
+- The ESP32 beacon: 33 packets, ADV_SCAN_IND, carrying an iBeacon (Apple
+  company ID 0x004C, type 02 15, UUID f0b0f0b0-0000-4000-8000-000000000001,
+  major 1, minor 1, calibrated power -59 dBm).
+  - Interval 106 ms: the 100 ms advertising interval plus BLE's random
+    0-10 ms advDelay, as the spec has it.
+  - Frequency offset +8.1 +- 1.3 kHz (about 3 ppm between the two radios);
+    level -12.4 +- 0.8 dBFS.
+- A second device sent Google's 0xFEF3 service data (likely an Android
+  device): 4 packets, -21 kHz.
+- `--name ESP32` matched nothing because the beacon sends no name. The
+  device table now has a type column and a payload description (name, else
+  iBeacon UUID/major/minor, manufacturer company ID or service UUID);
+  `--name` matches the description, and an empty match says how many other
+  devices were heard.
+
+That is the first digital receive of real third-party transmitters: GFSK
+demodulation, symbol timing, de-whitening and CRC all hold on real
+oscillators.
+
+**NOAA Weather Radio** (`noaa_weather_radio.py`, while travelling):
+- The best channel (162.525 MHz) was 7.5 dB above the noise, and the audio
+  was mostly static. From the 50 kHz channel file:
+  - the carrier is 130 Hz off frequency, so the chain locked to a real
+    station;
+  - the voice band is only 2.3 dB above the 6-10 kHz hiss, and the level is
+    flat second to second: noise, not speech. FM needs about 10-12 dB before
+    the static clears.
+- The ADC peak was 5 of 128 counts. The script's default gains (24/20) were
+  lower than the capture helper's 32/28, which were chosen because low gains
+  give near-empty 8-bit captures. `capture_health` said "stuck_dc", which is
+  literally true (at 5 counts the HackRF's DC offset is bigger than the
+  signal) but points the wrong way.
+  - The defaults are now 32/28.
+  - `noaa_weather_radio`, `narrowband_recorder` and `ble_receiver` now say
+    "the ADC is barely used: raise --lna / --vga" below 20 counts.
+  - The weak-channel warning now says FM needs 10-12 dB.
+- SAME is still unrecorded: it needs the local office's weekly test.
+
+**Status.** Transmit (MCW, GFSK) and receive (wideband and narrowband FM,
+GFSK) are confirmed over the air, so the docs no longer describe either as
+untested. The PyPI classifier is now "5 - Production/Stable". Still
+software-only: PSK/QAM and spread spectrum over a real channel, the
+library's framing and ARQ between two radios, and absolute power
+calibration.
 
 ## 2026-12-27 — TX gain curve; NOAA weather radio, BLE receiver, narrowband recorder
 

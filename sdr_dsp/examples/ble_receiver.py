@@ -96,6 +96,32 @@ def _frequency_offset(burst, bits, k, length, sample_rate, sps):
     return float(np.median(diff))
 
 
+def describe(fields):
+    """A one-line description of what a packet advertises: its name, else the
+    payload kind (iBeacon with UUID/major/minor, manufacturer data with the
+    company ID, 16-bit service data or UUIDs)."""
+    from ble_beacon import AD_COMPLETE_NAME, AD_SHORT_NAME
+    for t in (AD_COMPLETE_NAME, AD_SHORT_NAME):
+        if t in fields:
+            return fields[t].decode("utf-8", "replace")
+    mfr = fields.get(0xFF)
+    if mfr is not None and len(mfr) >= 2:
+        company = int.from_bytes(mfr[:2], "little")
+        if company == 0x004C and mfr[2:4] == b"\x02\x15" and len(mfr) >= 25:
+            u = mfr[4:20].hex()
+            uuid = f"{u[:8]}-{u[8:12]}-{u[12:16]}-{u[16:20]}-{u[20:]}"
+            major, minor = int.from_bytes(mfr[20:22], "big"), int.from_bytes(mfr[22:24], "big")
+            return f"iBeacon {uuid} major {major} minor {minor}"
+        return f"manufacturer data, company 0x{company:04X}"
+    svc = fields.get(0x16)
+    if svc is not None and len(svc) >= 2:
+        return f"service data, UUID 0x{int.from_bytes(svc[:2], 'little'):04X}"
+    for t in (0x02, 0x03):
+        if t in fields and len(fields[t]) >= 2:
+            return f"service UUID 0x{int.from_bytes(fields[t][:2], 'little'):04X}"
+    return ""
+
+
 def _find(bits, pattern):
     n = len(pattern)
     for k in range(len(bits) - n + 1):
@@ -114,17 +140,21 @@ def summarize(packets):
             continue
         d = devices.setdefault(p["address"], {"address": p["address"], "packets": 0,
                                               "crc_ok": 0, "names": [], "levels": [],
-                                              "cfos": []})
+                                              "cfos": [], "kinds": [], "infos": []})
         d["packets"] += 1
         if p["crc_ok"]:
             d["crc_ok"] += 1
             d["names"].append(p["name"])
+            d["kinds"].append(p["pdu_name"])
+            d["infos"].append(describe(p["fields"]))
             d["levels"].append(p["level_dbfs"])
             d["cfos"].append(p["cfo_khz"])
     out = sorted(devices.values(), key=lambda d: -d["packets"])
     for d in out:
-        names = d.pop("names")
+        names, kinds, infos = d.pop("names"), d.pop("kinds"), d.pop("infos")
         d["name"] = max(set(names), key=names.count) if names else ""
+        d["pdu"] = max(set(kinds), key=kinds.count) if kinds else ""
+        d["info"] = max(set(infos), key=infos.count) if infos else ""
         levels, cfos = d.pop("levels"), d.pop("cfos")
         d["level_dbfs"] = float(np.mean(levels)) if levels else None
         d["cfo_khz"] = float(np.mean(cfos)) if cfos else None
@@ -140,7 +170,9 @@ def main(argv=None):
     p.add_argument("--file", help="a SigMF capture at 4 Msps, tuned 1 MHz above the channel")
     p.add_argument("--seconds", type=float, default=3.0, help="how long to record (max 20)")
     p.add_argument("--channel", type=int, default=37, choices=sorted(CHANNEL_HZ))
-    p.add_argument("--name", default="", help="only show devices whose name contains this")
+    p.add_argument("--name", default="",
+                   help="only show devices whose name or payload description contains "
+                        "this (e.g. ESP32, iBeacon, a UUID)")
     p.add_argument("--lna", type=int, default=24)
     p.add_argument("--vga", type=int, default=20)
     p.add_argument("--amp", action="store_true")
@@ -170,25 +202,33 @@ def main(argv=None):
         print(f"[*] saved {a.save}")
 
     packets = decode_capture(iq, channel=a.channel)
-    devices = [d for d in summarize(packets) if a.name.lower() in d["name"].lower()]
+    every = summarize(packets)
+    devices = [d for d in every if a.name.lower() in d["info"].lower()]
     keep = {d["address"] for d in devices}
     shown = [q for q in packets if not a.name or q["address"] in keep]
     good = sum(q["crc_ok"] for q in packets)
     peak = float(np.max(np.abs(iq))) * 128 if len(iq) else 0.0
     print(f"[*] {len(packets)} packets with the advertising access address, "
           f"{good} with a good CRC; ADC peak {peak:.0f} of 128 counts")
+    if peak < 20:
+        print("[!] the ADC is barely used: raise --lna / --vga")
     if a.all:
         for q in shown:
             print(f"    {q['time_s'] * 1e3:9.2f} ms  {q['pdu_name']:15} {_addr(q['address'])}  "
-                  f"{q['name'] or '-':20} CRC {'ok ' if q['crc_ok'] else 'BAD'} "
-                  f"{q['level_dbfs']:6.1f} dBFS  {q['cfo_khz']:+6.1f} kHz")
-    print("[*] devices (good-CRC packets only for level and offset):")
-    print("    address            name                  packets  CRC ok   level    offset")
+                  f"CRC {'ok ' if q['crc_ok'] else 'BAD'} {q['level_dbfs']:6.1f} dBFS  "
+                  f"{q['cfo_khz']:+6.1f} kHz  {describe(q['fields']) or '-'}")
+    print("[*] devices (good-CRC packets only for level, offset and payload):")
+    print("    address            packets  CRC ok   level        offset     "
+          "type             payload")
     for d in devices:
         lvl = f"{d['level_dbfs']:6.1f} dBFS" if d["level_dbfs"] is not None else "      -     "
-        cfo = f"{d['cfo_khz']:+6.1f} kHz" if d["cfo_khz"] is not None else "    -"
-        print(f"    {_addr(d['address'])}  {d['name'] or '-':20} {d['packets']:7d} "
-              f"{d['crc_ok']:7d}  {lvl}  {cfo}")
+        cfo = f"{d['cfo_khz']:+6.1f} kHz" if d["cfo_khz"] is not None else "     -    "
+        print(f"    {_addr(d['address'])}  {d['packets']:7d} {d['crc_ok']:7d}  {lvl}  "
+              f"{cfo}  {d['pdu']:15}  {d['info'] or '-'}")
+    if a.name and not devices and every:
+        print(f"[!] no device matches {a.name!r}; {len(every)} other(s) were heard. "
+              "Many beacons send no name (an iBeacon, for one): run without --name "
+              "to see them all.")
     if not packets:
         print("[!] nothing decoded: is anything advertising nearby, and is the ADC "
               "level reasonable (raise --lna / --vga if the peak is a few counts)?")

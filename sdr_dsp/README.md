@@ -264,11 +264,10 @@ The public API follows semantic versioning from 1.0.0 (the
 [changelog](https://github.com/LC-Linkous/sdr_dsp_python/blob/main/CHANGELOG.md)
 says what counts as public). The receive path is
 complete and tested in software, and every digital demodulator is held to
-its theoretical bit error rate. FM is the only scheme validated on a real
-over-the-air capture. The transmit path is verified on air (a Morse ID heard
-on an FM handheld, a BLE advertisement decoded by a phone); the ARQ link
-closes the loop in loopback but has not yet been characterized on a wired
-bench. The
+its theoretical bit error rate. Transmit and receive are validated over the
+air: FM broadcast and NOAA Weather Radio, BLE (GFSK) both ways with every
+packet passing its CRC, and a Morse ID heard on an FM handheld. PSK, QAM and
+the ARQ link between two radios are still checked in software only. The
 [repository README](https://github.com/LC-Linkous/sdr_dsp_python#status) has
 the details.
 

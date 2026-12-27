@@ -13,9 +13,12 @@ The status column is honest about what "supported" means:
 - **Supported** — the algorithm is sound and not fragile, and is tested on
   synthetic ground truth. For every digital scheme that includes a bit error
   rate curve against the closed-form AWGN result (see "Measured against
-  theory" below). Of these, only FM has so far been validated on real
-  over-the-air captures; the rest are expected to work on a reasonable real
-  signal but have not yet been checked against one.
+  theory" below). Validated on real over-the-air signals so far: broadcast
+  FM and narrowband FM (NOAA Weather Radio) on receive, GFSK on receive (BLE
+  advertisements from an ESP32 and a phone, every packet passing its CRC),
+  and MCW and GFSK on transmit (heard on an FM handheld, decoded by a phone).
+  The rest are expected to work on a reasonable real signal but have not
+  yet been checked against one.
 - **Demonstrable** — works on a clean/strong capture or a known parameter (e.g.
   a known spreading code). The principle is real; robust low-SNR reception is
   not claimed.
@@ -36,7 +39,7 @@ The status column is honest about what "supported" means:
 | M-ASK (4-ASK…) | digital amplitude | `nask_slice` | Supported | N amplitude levels, found automatically (k-means) or passed explicitly. |
 | 2-FSK | digital frequency | `fsk_demod` | Supported | Weather stations, TPMS, IoT, POCSAG pagers. Pass `channel_bw_hz` (Carson bandwidth): without it the discriminator is ~6 dB worse. |
 | 4-FSK / CPFSK | digital frequency | `fsk_demod_nlevel` | Supported | DMR, P25, some pagers. CPFSK recovers the same way. |
-| GFSK | digital frequency | `fsk_demod` | Supported | Bluetooth, nRF24. `gfsk_modulate` transmits it. |
+| GFSK | digital frequency | `fsk_demod` | Supported | Bluetooth, nRF24. `gfsk_modulate` transmits it. Validated over the air both ways with BLE (`examples/ble_beacon.py`, `examples/ble_receiver.py`). |
 | MSK / GMSK | digital frequency | `fsk_demod` | Supported | GSM, AIS. `msk_modulate`, and `gfsk_modulate` with BT 0.3 for GMSK. Protocol framing out of scope. |
 | BPSK | digital phase | `bpsk_demod` | Supported | `normalize_phase` (default on) removes a constant phase offset, with a 180° ambiguity; a frequency offset needs `carrier_recovery`. PSK31, data links. |
 | QPSK | digital phase | `qpsk_demod` | Supported | Coherent; recover carrier + timing first. Gray-coded. Satellites, data links. |

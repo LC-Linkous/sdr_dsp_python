@@ -223,8 +223,8 @@ def main(argv=None):
     p.add_argument("--freq", type=float,
                    help="channel in MHz (162.400-162.550); default: the strongest")
     p.add_argument("--seconds", type=float, default=30.0, help="how long to record")
-    p.add_argument("--lna", type=int, default=24)
-    p.add_argument("--vga", type=int, default=20)
+    p.add_argument("--lna", type=int, default=32)
+    p.add_argument("--vga", type=int, default=28)
     p.add_argument("--amp", action="store_true")
     p.add_argument("--deemphasis-us", type=float, default=0.0,
                    help="FM de-emphasis time constant (0 = off; try 750)")
@@ -257,6 +257,10 @@ def main(argv=None):
           f"({health['verdict']})")
     print("[*] channel      above noise")
     best = max(table, key=lambda r: r[1])
+    if health["adc_counts"] < 20:
+        print(f"[!] the ADC is barely used ({health['adc_counts']:.0f} of 128 counts): "
+              "raise --lna (to 40) and --vga (to 40+). At a few counts the "
+              "HackRF's own DC offset and the 8-bit steps swamp the signal.")
     for ch, ex in table:
         print(f"    {ch / 1e6:.3f} MHz  {ex:6.1f} dB{'   <- strongest' if ch == best[0] else ''}")
     if a.scan_only:
@@ -268,8 +272,10 @@ def main(argv=None):
     else:
         channel = best[0]
         if best[1] < 10:
-            print("[!] no channel is 10 dB above the noise: check the antenna "
-                  "(a 2 m antenna works; NWR is just above the 2 m band)")
+            print("[!] no channel is 10 dB above the noise, and FM needs about "
+                  "10-12 dB before the static clears: raise the gain if the ADC "
+                  "is barely used, else try a better antenna or spot (a 2 m "
+                  "antenna works; NWR is just above the 2 m band)")
 
     # 2. record the channel
     saved = []
